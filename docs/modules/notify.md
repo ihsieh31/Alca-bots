@@ -48,7 +48,7 @@ type Presence interface {             // gateway 實作：哪些裝置在線、�
 
 ### 送達
 1. 先送即時串流（`Channel: stream`）。使用者有裝置在前景，就只在 App 內顯示。
-2. 沒有前景裝置，而且優先級是中或高 → Web Push 送到所有已訂閱的 PWA；Mac App 透過常駐的 WebSocket 發原生通知。
+2. 沒有前景裝置，而且優先級是中或高 → Web Push 送到所有已訂閱的 PWA（手機主畫面、Mac 的 Dock 網頁 App）；伺服器主機上的 Mac App 透過常駐的 WebSocket 發原生通知。
 3. 同一件事的後續更新（例如核准已處理）會收回或覆蓋先前的通知（Web Push 的 `tag`）。
 4. Web Push 失敗 3 次以上的訂閱標記為失效。
 

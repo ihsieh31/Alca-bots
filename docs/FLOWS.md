@@ -8,7 +8,7 @@
 1. **Server App** 檢查前置條件、安裝元件、註冊服務。
 2. **alcad** 啟動 → **control** `bootstrap.tailnet_login` 回傳登入網址 → 管理者完成 Tailscale 登入 → **gateway** 上線。
 3. `bootstrap.create_owner` → **identity** `CreateUser`（**host** 經 helper 建立 `alca-<owner>`）→ `user.created` → **files** 建家目錄、**bots** 建主 bot → **identity** `IssuePairCode(invite)`。
-4. 擁有者在 Mac App 輸入網址與邀請碼 → **gateway** `/pair` → **identity** `Pair`。
+4. 擁有者在伺服器主機的 Mac App，或任一裝置的網頁版，輸入網址與邀請碼 → **gateway** `/pair` → **identity** `Pair`。
 5. 擁有者在「我 → 憑證」設定訂閱或 API key（F15）。
 
 ## F2 新增成員與配對手機
@@ -16,7 +16,7 @@
 2. 成員在手機安裝 Tailscale、加入團隊 tailnet（或接受節點分享）。
 3. Safari 開 `https://alca.<tailnet>.ts.net` → 加入主畫面 → 開啟 PWA → 輸入邀請碼 → 取得裝置 token。
 4. 允許推播 → **notify** `Subscribe`。
-5. 之後配對 Mac：手機「新增裝置」→ 配對碼 → Mac App 輸入。
+5. 之後配對 Mac：手機「新增裝置」→ 配對碼 → Mac 的 Safari 開同一個網址 →「檔案 > 加入 Dock」→ 從 Dock 開啟 → 輸入配對碼 → 在網頁 App 裡允許通知 → **notify** `Subscribe`。
 
 ## F3 跟 bot 對話
 1. 使用者送出訊息 → **gateway** → **messaging** `Post`（seq=n，解析 @）→ 回確認 → `message.created`。

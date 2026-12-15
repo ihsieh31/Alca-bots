@@ -22,6 +22,7 @@
 | D16 | 文件以「要做什麼、怎麼做」撰寫，限制寫成機制 | 讓後續開發者與模型有清楚的方向與發揮空間 | 使用者 |
 | D17 | M0 只驗證訂閱路線（Claude 訂閱、ChatGPT 訂閱）；API key 路線保留在架構中，有成員使用 API key 時再驗證 | 團隊目前沒有、也用不到 API key | 使用者 |
 | D18 | bots 的工具說明一律按需載入：引擎只掛 alca 一個 MCP server，`tools/list` 只有搜尋、說明、呼叫三個工具（Claude Code 另有權限工具）；指令檔的工具目錄只列名稱與一句話，Composio 只列 toolkit；完整說明在 bot 要用時才讀。Composio 不再直接掛給引擎 | 每次請求帶的固定內容最小，且不隨接上的工具數量變大；不依賴引擎各自的 tool search 行為（見 [mcp.md](./modules/mcp.md#為什麼按需載入)、[GOALS §8.6](./GOALS.md#86-每次請求的固定內容)） | 使用者 |
+| D19 | 原生 Mac App 只裝在伺服器主機，在那台用 Xcode 建置並本機簽名（免費 Apple ID 的 Personal Team 或 Sign to Run Locally），不公證、不自動下載更新；所有成員（包括擁有者在其他裝置）用網頁版 PWA，Mac 上用 Safari「加入 Dock」。修訂 D9 | 沒有付費 Apple 開發者帳號，無法公證；網頁版在 Mac 與手機都收得到 Web Push，且不需要 Apple 開發者帳號；省掉 M6 的簽名、公證與發佈工作 | 使用者 |
 
 ## 新增一筆
 - 小決定：在上表加一列。

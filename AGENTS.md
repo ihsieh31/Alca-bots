@@ -3,7 +3,7 @@
 這份指南給在這個 repo 工作的人與 AI。動手前先讀這份，再依任務讀相關文件。
 
 ## 專案是什麼
-小團隊自架的多人 AI bots 平台。伺服器跑在一台 Mac mini（或 Linux 主機）上，成員透過 Tailscale 從 Mac App 或手機 PWA 指揮自己的 bots。完整目標見 [docs/GOALS.md](docs/GOALS.md)。
+小團隊自架的多人 AI bots 平台。伺服器跑在一台 Mac mini（或 Linux 主機）上，成員透過 Tailscale 用網頁版（PWA：Mac 用 Safari「加入 Dock」、手機加入主畫面）指揮自己的 bots；原生 Mac App 只裝在伺服器那台（[D19](docs/DECISIONS.md)）。完整目標見 [docs/GOALS.md](docs/GOALS.md)。
 
 ## 先讀什麼
 1. [docs/GOALS.md](docs/GOALS.md)：目標、品質底線、量化指標。
@@ -20,7 +20,7 @@
 | 模組的組裝與注入 | `server/cmd/alcad/` |
 | 對外契約的型別 | `server/pkg/protocol/` |
 | 介面 | `web/src/features/<功能>/`；資料存取在 `web/src/sync/` |
-| Mac 原生能力 | `apps/macos/Alca/`，並在 `web/src/bridge/` 加對應方法 |
+| Mac 原生能力（只在伺服器主機的 Mac App） | `apps/macos/Alca/`，並在 `web/src/bridge/` 加對應方法；網頁版要有同名的替代做法 |
 
 ## 加一個功能的步驟
 1. **找出擁有它的模組**：看模組地圖的「一句話職責」。一個用例放在擁有那份業務的模組裡。

@@ -7,7 +7,7 @@
 4. 要動哪個部分，就讀那部分的文件：
    - [modules/](./modules/)：每個模組一份（職責、資料、操作、事件、運作方式、擴充點、驗收）。
    - [contracts/](./contracts/)：模組與系統之間的資料格式。
-   - [systems/](./systems/)：每個可部署單位（Server、Web UI、Mac App、Server App）。
+   - [systems/](./systems/)：每個可部署單位（Server、Web UI、Mac App、Server App；兩個 Mac App 都只在伺服器主機）。
 5. [SPIKES.md](./SPIKES.md)：M0 要先實測的前提與對應做法。
 6. [DECISIONS.md](./DECISIONS.md)：重要決定與理由。
 

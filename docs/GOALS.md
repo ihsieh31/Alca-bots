@@ -7,7 +7,7 @@
 
 ## 1. 一句話
 
-**Alca-bots 是小團隊自架的多人 AI bots 平台：所有 bots 跑在團隊的一台 Mac mini（或雲端主機）上，每個人透過 Tailscale 從 Mac App 或手機 PWA 指揮自己的一群 bots；自己的 bots 互相協作，跨人之間可以問問題、經同意拿檔案。**
+**Alca-bots 是小團隊自架的多人 AI bots 平台：所有 bots 跑在團隊的一台 Mac mini（或雲端主機）上，每個人透過 Tailscale 用網頁版（PWA）在 Mac 或手機上指揮自己的一群 bots；自己的 bots 互相協作，跨人之間可以問問題、經同意拿檔案。**
 
 ## 2. 為什麼要做
 
@@ -60,9 +60,9 @@
 
 ### 4.5 前端
 - **Server App**：選單列小 App，負責安裝、啟動、更新、監控、備份。
-- **Mac App**：介面像一般的 bots App；所有執行都在伺服器上，本地快取最近的聊天紀錄，離線時可以瀏覽。
-- **手機 PWA**：加到主畫面使用；加入 Tailscale 後用配對碼綁定自己的帳號；支援推播與核准。
-- Mac App 與 PWA 是同一份介面，功能一致。
+- **網頁版（PWA）**：所有成員、所有裝置的入口，包括擁有者在伺服器以外的裝置。手機加到主畫面；Mac 用 Safari「檔案 > 加入 Dock」，有自己的視窗與 Dock 圖示。加入 Tailscale 後用配對碼綁定自己的帳號；支援推播、Dock／圖示未讀數與核准；本地快取最近的聊天紀錄，離線時可以瀏覽。
+- **Mac App（Alca.app）**：只裝在伺服器主機上，給在那台機器前操作的人用。在伺服器上建置、本機簽名，不公證、不發給成員（[D19](./DECISIONS.md)）。
+- 網頁版與 Mac App 是同一份介面，功能一致；網頁版少的只有 Mac App 的選單列圖示、全域快捷鍵與關窗後常駐。
 
 ### 4.6 部署
 - 主要：**Mac mini**（Apple Silicon、macOS 26 以上）。
@@ -75,8 +75,8 @@
 | 網路 | 服務在 tailnet 內提供，網址 `https://alca.<tailnet>.ts.net` |
 | 規模 | 權限模型為 10 人左右的團隊設計：擁有者、管理員、成員三種角色 |
 | 引擎 | 使用 Claude Code 與 Codex 作為 harness；平台專注在協作、治理與體驗 |
-| 桌面平台 | Mac 有原生 App；其他平台使用 PWA |
-| 入口 | Alca 的 Mac App 與 PWA |
+| 桌面平台 | 原生 Mac App 只在伺服器主機；其他所有裝置（Mac、Windows、Linux、手機）使用 PWA |
+| 入口 | Alca 的 PWA；伺服器主機另有 Mac App |
 | 訂閱 | 每份訂閱由它的主人使用；團隊共用額度透過 API key |
 
 ## 6. 之後的版本（v1 預留擴充點）
@@ -84,7 +84,7 @@
 - **主動式主 bot**：主 bot 主動幫忙的行為。v1 先建好排程（scheduler）與事件匯流排，主 bot 頁保留「主動」頁籤位置。擴充方式見 [modules/scheduler.md](./modules/scheduler.md)。
 - 跨人群組聊天室：不同人的 bots 在同一個房間。
 - 外部 webhook 觸發（例如 Composio trigger），可用 Tailscale Funnel 開一個專用入口。
-- Windows、Linux 桌面 App。
+- 發給成員的原生桌面 App（Mac、Windows、Linux）。Mac 版需要付費 Apple 開發者帳號才能公證發佈。
 
 ## 7. 品質底線（驗收時逐項確認）
 
@@ -134,10 +134,10 @@
 
 | 項目 | 目標 | 上限 |
 |---|---|---|
-| Mac App 安裝檔 | ≤ 15 MB | ≤ 25 MB |
-| Mac App 記憶體（視窗開啟） | ≤ 120 MB | ≤ 200 MB |
-| Mac App 記憶體（視窗關閉、常駐選單列） | ≤ 40 MB | ≤ 60 MB |
+| Mac App 記憶體（伺服器主機，視窗開啟） | ≤ 120 MB | ≤ 200 MB |
+| Mac App 記憶體（伺服器主機，視窗關閉、常駐選單列） | ≤ 40 MB | ≤ 60 MB |
 | Mac App 冷啟動到可操作 | ≤ 1 s | ≤ 2 s |
+| Mac 網頁 App（加入 Dock）收到推播 | ≤ 5 s | ≤ 30 s；網頁 App 關閉時也要收得到（M0 [S5](./SPIKES.md)） |
 | Server App（內附執行檔另計） | ≤ 10 MB | ≤ 20 MB |
 | PWA 首次載入（gzip） | ≤ 200 KB | ≤ 300 KB |
 | PWA 之後載入（快取命中） | ≤ 50 KB | — |
@@ -193,6 +193,6 @@
 | **M3 多人與治理** | 系統帳號隔離、governance、credentials、llmproxy、audit、管理頁 | 10 個帳號同時使用；預算控管生效；稽核完整 |
 | **M4 跨人** | sharing、訪客問答、存取請求與三種授權、notify | 外洩測試集全數通過；跨人流動 100% 有紀錄 |
 | **M5 工具** | connectors、browser、sandbox、policy 全部分類器 | bots 用自己的登入操作網站；風險操作自動進沙盒 |
-| **M6 Mac App 與 Server App** | 兩個 Mac App、離線快取、通知、安裝精靈、備份、升級 | 新主機 15 分鐘內從零到可用；§8 所有指標達標 |
+| **M6 Mac App 與 Server App** | 伺服器主機上的兩個 Mac App（本機建置與簽名）、通知、安裝精靈、備份、升級；成員在 Mac 上用網頁 App 的引導 | 新主機（已裝 Xcode）15 分鐘內從零到第一台裝置配對完成；§8 所有指標達標 |
 | **M7 Linux** | Linux 對應的 host 實作 | 功能相同（瀏覽器為無頭 Chromium）；§8 指標達標 |
 | **之後** | 主動式主 bot | 另行設計 |

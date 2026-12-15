@@ -3,7 +3,9 @@
 > 程式碼：`apps/macos/Alca/`（Swift）　產出：`Alca.app`
 
 ## 職責
-成員在 Mac 上操作 bots 的 App。畫面是 Web UI；Swift 外殼提供原生能力，並在關閉視窗後常駐選單列以接收通知。
+伺服器主機上的操作 App，給在那台 Mac 前操作的人用。畫面是 Web UI；Swift 外殼提供原生能力，並在關閉視窗後常駐選單列以接收通知。
+
+只裝在伺服器主機，不發給成員（[D19](../DECISIONS.md)）。成員在自己的 Mac 上用網頁版：Safari「檔案 > 加入 Dock」，推播與 Dock 未讀數由 Web Push 與 App Badging API 提供（[web-ui.md#pwa](./web-ui.md#pwa)）。
 
 ## 組成
 
@@ -16,7 +18,6 @@
 | `Notifications` | 原生通知、Dock 未讀數、點擊後開到對應畫面 |
 | `MenuBar` | 選單列圖示：未讀數、待核准數、快速開啟、離線狀態 |
 | `Hotkey` | 全域快捷鍵叫出快速輸入框（送到主 bot） |
-| `Updater` | 檢查新版本（GitHub Releases）並更新 |
 
 ## 運作方式
 - **開啟視窗**：WKWebView 載入 Web UI；Web UI 自己建立 WebSocket。`BackgroundLink` 在這時候暫停。
@@ -25,10 +26,13 @@
 - **檔案**：拖放上傳由 Web UI 處理；下載透過 `bridge.saveFile` 存到使用者選的位置。
 - **深層連結**：`alca://room/<id>`、`alca://inbox`，通知點擊時使用。
 
-## 建置
+## 建置與更新
 - Xcode 專案；建置時複製 `web/dist/` 進 bundle。
-- 簽章與公證後發佈；安裝檔目標 ≤ 15MB。
+- 在伺服器主機上建置並本機簽名：用免費 Apple ID 的 Personal Team，或 Sign to Run Locally。不公證，不需要付費 Apple 開發者帳號。
+- 在本機建置的 App 沒有下載隔離標記，Gatekeeper 不會擋。
+- 沒有自動更新：Server 升級時由 Server App 一起重新建置並替換 `/Applications/Alca.app`（[macos-server-app.md#升級](./macos-server-app.md#升級)）。版本永遠和伺服器一致。
 
 ## 驗收重點
 - 冷啟動到可操作 ≤ 1 秒；視窗開啟時記憶體 ≤ 120MB。
 - 視窗關閉時仍能在 5 秒內收到核准通知。
+- 重新建置後，Keychain 裡的裝置 token 與開機自動啟動仍有效（簽名身分改變時要重新配對或重新允許，需在 M6 實測）。
