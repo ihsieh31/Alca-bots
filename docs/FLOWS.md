@@ -80,9 +80,9 @@
 2. 上線：`hello{last_ev_seq}` → **gateway** 從 event_log 補發 → `ready` → 恢復輸入。
 
 ## F14 伺服器重啟
-1. launchd 重啟 alcad → **store** 完整性檢查 → 各模組從資料表恢復：**orchestrator** 把進行中的執行標為 interrupted，**sandbox**、**browser** 對帳清理。
-2. 引擎程序因 stdin 關閉而結束。
-3. 客戶端重連後看到「已中斷」，按「續跑」→ **orchestrator** `Resume`。
+1. **store** 開啟 SQLite；**orchestrator** 先補查未排程的已提交訊息、已交付但未續跑的請求，以及已有最終訊息但狀態尚未完成的 run。
+2. 沒有最終訊息的執行中 run 標為 interrupted，不自動生出新嘗試。`queued` 繼續排程，尚未終結的取檔請求維持 parked。後期啟用 sandbox、browser 時，各自做清理，不讓其阻擋核心對帳。
+3. 客戶端重連以持久狀態更新畫面；使用者可對「已中斷」的 run 點「續跑」。試點的故障情境見 [LEAN-PILOT](./LEAN-PILOT.md#必測的故障窗口)。
 
 ## F15 設定訂閱登入
 1. 「我 → 憑證 → ChatGPT 訂閱」→ **credentials** `StartSubscriptionLogin` → **host** 以成員帳號執行 `codex login --device-auth` → 客戶端顯示網址與代碼。
