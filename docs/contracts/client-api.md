@@ -54,7 +54,7 @@
 | `/admin/usage` | GET | 用量報表 | `admin.manage` | governance |
 | `/admin/audit` | GET | 全部稽核 | `admin.read` | audit |
 | `/admin/users/{id}/files` | GET | 瀏覽任何人的檔案（留稽核） | `admin.read` | sharing |
-| `/admin/users/{id}/query` | POST | 管理員查詢（開 admin_query 房間） | `admin.read` | orchestrator |
+| `/admin/users/{id}/query` | POST | 管理員查詢（開 admin_query 房間） | `admin.read` | sharing |
 | `/admin/connectors/tools` | GET, PATCH | 工具讀寫分類 | `admin.manage` | connectors |
 
 ## 即時串流（`GET /stream`，WebSocket）

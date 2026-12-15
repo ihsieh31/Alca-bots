@@ -1,10 +1,48 @@
 # orchestrator
 
 > 層：L2 ｜ 層次：6 ｜ 套件：`server/internal/domain/orchestrator`
-> 匯入：identity、bots、messaging、sharing（`GuestContext` 型別）、contextpack、engine、governance ｜ 被誰使用：gateway、mcp；實作 sharing 的 `GuestRunner`
+> 匯入：identity、bots、messaging、contextpack、engine、governance ｜ 被誰使用：gateway、mcp；實作 sharing 的 `GuestRunner` 與 `AdminRunner`（組裝層轉接）
 
 ## 職責
-把各種觸發變成「執行」（run）：決定由哪個 bot 回應、排隊與併發控制、建立執行並交給 engine、把引擎事件寫回房間、處理分派任務、防止 bots 互相呼叫失控、在等待結束後續跑。
+把各種觸發變成「執行」（run）：排隊與併發控制、建立執行並交給 engine、把引擎事件寫回房間、管理分派任務的狀態、計算鏈的次數與花費並在超過上限時暫停、在等待結束後續跑。
+
+orchestrator 只做**排程與串接**：它擁有 runs、tasks、chains 三張表的狀態，把每一步交給擁有那份業務的模組，自己不決定「誰可以做什麼」。
+
+## 職責邊界
+所有流程都經過 orchestrator，所以它最容易變成什麼都管的中心。邊界用下面兩張表維持：
+
+**orchestrator 自己做的事**
+
+| 事情 | 依據的資料 |
+|---|---|
+| 排隊、併發上限、每人輪流取出、同一個 (bot, room) 依序執行 | runs 表；上限數值來自 `governance.Effective` |
+| 建立、啟動、續跑、取消、中斷執行 | runs 表 |
+| 分派任務的狀態與深度計數 | tasks 表 |
+| 迴圈防護的計數與暫停 | chains 表；上限數值來自 `governance.Effective` |
+| 單次執行的時間與工具呼叫次數上限 | runs 表；上限數值來自 `governance.Effective` |
+| 把步驟串起來：呼叫下層模組的用例、轉發引擎事件、在房間貼自己的卡片（任務結果、鏈暫停、執行上限） | — |
+
+**交給擁有者的規則**
+
+| 規則 | 擁有的模組 | orchestrator 怎麼用 |
+|---|---|---|
+| 一則訊息該由哪些 bots 回應（dm、group、@、負責 bot、bot 輸出只觸發它 @ 的 bot） | messaging | 呼叫 `messaging.Responders` |
+| 能不能分派給某個 bot（同一個擁有者、未封存、來源 bot 開了 `delegate` 工具群組） | bots | 呼叫 `bots.CheckDelegation` |
+| 分派深度、迴圈、執行時間等上限的數值 | governance | 讀 `Effective`；程式裡不寫死數字，預設值放在 governance 的團隊政策 |
+| 預算是否用完 | governance（由 llmproxy 在轉發時呼叫 `CheckBudget`） | 只把執行次數與時間交給 `RecordUsage` |
+| 訪客問答能不能問、看得到什麼、配額 | sharing | sharing 檢查完才經 `GuestRunner` 交來；orchestrator 照收到的規格執行 |
+| 管理員查詢的能力檢查、稽核、被查者可見 | sharing | sharing 的 `AdminQuery` 檢查並寫稽核後，經 `AdminRunner` 交來 |
+| 核准要不要等、等多久、放行券 | policy | 收 `approval.*` 事件後續跑或更新卡片 |
+| 核准卡片要顯示什麼（風險等級、摘要） | policy（放進 `approval.requested` 的欄位） | 用事件的 `run_id` 找出房間，原樣交給 `messaging.Post`；卡片格式由 messaging 定義 |
+| 任務的工作目錄（git worktree） | contextpack（向 files 取得） | 把任務資訊放進 `contextpack.Build` 的輸入 |
+| 每種執行模式的能力 | identity | `IssueRunToken` 帶入模式 |
+
+**加新規則時**：規則放在擁有那份資料或業務的模組，orchestrator 只加一行呼叫。判斷方式：如果這條規則的單元測試得寫在 orchestrator 裡，而且要準備別的模組的資料，它就放錯地方了。
+
+**機械檢查**
+- CI 的匯入檢查（`server/tools/archcheck`）依 [ARCHITECTURE §4.2](../ARCHITECTURE.md#42-領域層的層次與匯入) 限制 orchestrator 的直接匯入只能是 identity、bots、messaging、contextpack、engine、governance。要多匯入一個模組，先在 [DECISIONS](../DECISIONS.md) 記一筆理由，再改 §4.2 的表。
+- orchestrator 的資料表只有 runs、tasks、chains（遷移檔表名前綴 `orchestrator_`，archcheck 檢查）。
+- 單元測試用假的下層實作（假的 governance 回傳不同上限、假的 messaging 回傳不同的回應者），證明 orchestrator 的行為只跟著這些輸入變。
 
 ## 擁有的資料
 ```
@@ -25,17 +63,19 @@ Redirect(ctx, by Principal, runID, text) error        // 打斷並改方向
 Delegate(ctx, from Principal, spec DelegateSpec) (TaskID, error)   // mcp 的 task.delegate
 WaitTask(ctx, taskID, timeout) (TaskResult, error)
 TaskStatus(ctx, by Principal, taskID) (Task, error)
-RunGuest(ctx, GuestContext, question string) (Answer, error)       // 實作 sharing.GuestRunner
-RunAdminQuery(ctx, admin Principal, targetBotID, question string) (RunID, error)
+RunGuest(ctx, GuestRunSpec, question string) (Answer, error)       // 組裝層轉接成 sharing.GuestRunner
+RunAdmin(ctx, AdminRunSpec, question string) (RunID, error)          // 組裝層轉接成 sharing.AdminRunner
 ListRuns(ctx, by Principal, filter) ([]Run, error)
 ```
 
+`GuestRunSpec`、`AdminRunSpec` 是 orchestrator 自己的型別（要執行的 bot、房間、工作目錄、模式）。sharing 定義 `GuestRunner`、`AdminRunner` 用自己的 `GuestContext`、`AdminContext`；`cmd/alcad` 的轉接函式把兩邊的型別對應起來，所以 orchestrator 不必匯入 sharing。
+
 ## 事件
 - 發出：`run.state_changed`、`run.event`（串流）、`task.created`、`task.completed`、`chain.halted`
-- 訂閱：`message.created`、`approval.requested`、`approval.resolved`、`access.resolved`、`schedule.fired`、`browser.handoff_done`
+- 訂閱：`message.created`、`approval.requested`、`approval.resolved`、`approval.expired`、`access.resolved`、`task.completed`、`schedule.fired`、`browser.handoff_done`、`user.disabled`（取消該使用者的執行）、`policy.changed`（重新讀取上限）
 
 ## 需要注入的介面
-- 無。（sharing 透過 `GuestRunner` 呼叫本模組；本模組直接匯入它需要的下層模組。）
+- 無。（sharing 透過 `GuestRunner`、`AdminRunner` 呼叫本模組；本模組直接匯入它需要的下層模組。）
 
 ## 運作方式
 
@@ -45,15 +85,13 @@ ListRuns(ctx, by Principal, filter) ([]Run, error)
 | 人類訊息 | `message.created`，作者是人 | normal |
 | bot @ bot | `message.created`，作者是 bot 且 `mentions_json` 非空 | normal |
 | 分派 | `Delegate` | normal（在 task 房間） |
-| 續跑 | `approval.resolved`、`access.resolved`、`task.completed`、`browser.handoff_done` | normal |
+| 續跑 | `approval.resolved`、`approval.expired`、`access.resolved`、`task.completed`、`browser.handoff_done` | normal |
 | 排程 | `schedule.fired` | normal |
-| 訪客問答 | `RunGuest` | guest |
-| 管理員查詢 | `RunAdminQuery` | admin_query |
+| 訪客問答 | `RunGuest`（由 sharing 的 `AskMainBot` 呼叫） | guest |
+| 管理員查詢 | `RunAdmin`（由 sharing 的 `AdminQuery` 呼叫） | admin_query |
 
 ### 決定誰回應
-- `dm`：房間裡唯一的 bot。
-- `group`：`mentions_json` 裡的每個 bot；沒有 @ 時交給 `lead_bot_id`。
-- bot 的輸出只觸發它明確 @ 的 bots；沒有 @ 的輸出不觸發任何人。這讓花費與房間裡的 bot 數量無關。
+收到 `message.created` 時呼叫 `messaging.Responders(roomID, messageID)`，為每個回傳的 bot 建立一個執行。規則（dm、group、@、負責 bot、bot 輸出只觸發它 @ 的 bot）寫在 [messaging](./messaging.md#誰回應)。
 
 ### 建立與執行
 1. 建立 run（`queued`），連到 chain（人類訊息開新鏈；bot 觸發沿用來源的鏈並 `hops+1`）。
@@ -69,10 +107,11 @@ ListRuns(ctx, by Principal, filter) ([]Run, error)
 5. 結束：`completed` / `failed`，發出 `run.state_changed`。
 
 ### 卡片
-orchestrator 收到 `approval.requested` 時，在對應執行的房間用 `messaging.Post` 貼出核准卡片；`approval.resolved` 時用 `UpdateCard` 更新。任務的建立與完成也用卡片呈現。
+- 核准卡片：收到 `approval.requested` 時，用事件的 `run_id` 找出房間，把事件帶的風險等級與摘要交給 `messaging.Post` 貼成卡片；`approval.resolved`、`approval.expired` 時用 `UpdateCard` 更新狀態。卡片要顯示什麼由 policy 決定（它放進事件的欄位），orchestrator 只負責找房間與轉交。
+- orchestrator 自己的卡片：任務建立與結果、鏈暫停、單次執行到達上限。
 
 ### 迴圈防護
-| 規則 | 預設（可由 governance 調整） |
+| 規則 | 預設（governance 團隊政策的 `loop_guard`、`chain_budget_usd`） |
 |---|---|
 | 一條鏈最多跳幾次（bot → bot） | 8 |
 | 一條鏈最多幾次執行 | 20 |
@@ -82,8 +121,8 @@ orchestrator 收到 `approval.requested` 時，在對應執行的房間用 `mess
 達到上限時：鏈標記 `halted_reason`，貼出系統卡片「已暫停：bots 互相呼叫次數較多」與「繼續」按鈕，通知擁有者。按下繼續會重設該鏈的計數。
 
 ### 分派任務
-1. `Delegate`：驗證被分派的 bot 屬於同一個擁有者、深度 ≤ 2 → 建立 task 與 task 房間（掛在原房間下）→ 觸發被分派的 bot。
-2. 任務帶有程式專案時，請 files 在 `projects/<repo>/.worktrees/<task>` 建立 git worktree 作為工作目錄。
+1. `Delegate`：`bots.CheckDelegation(from, to)` 通過、這條任務鏈的深度沒超過 governance 的 `delegation.max_depth`（預設 2）→ 建立 task 與 task 房間（`messaging.CreateRoom`，掛在原房間下）→ 觸發被分派的 bot。
+2. 任務帶有程式專案時，把專案與任務 id 放進 `contextpack.Build` 的輸入；contextpack 向 files 取得 `projects/<repo>/.worktrees/<task>` 作為工作目錄。
 3. 被分派的 bot 最後一則訊息就是任務結果，可附工作區內的檔案路徑。
 4. 發出 `task.completed` → 在原房間貼結果卡片 → 觸發主 bot 續跑（帶入結果）。
 5. `WaitTask`（對應 `wait=true`）最多等 5 分鐘，逾時就轉為續跑模式。
@@ -94,18 +133,19 @@ orchestrator 收到 `approval.requested` 時，在對應執行的房間用 `mess
 - 核准：policy 先在程序內等 3 分鐘；超過才 parked。核准通過時 policy 會發一次性放行券，bot 重做同一動作時自動放行。
 
 ### 單次執行上限
-最長 30 分鐘、最多 200 次工具呼叫（governance 可調）。到達上限時暫停並詢問擁有者要不要繼續。
+預設最長 30 分鐘、最多 200 次工具呼叫（governance 團隊政策的 `run_limits`）。到達上限時暫停並詢問擁有者要不要繼續。
 
 ### 重啟恢復
 啟動時把 `starting`、`running`、`waiting_approval` 的執行標為 `interrupted`；`parked` 維持原狀，事件到達時照常續跑。
 
 ## 擴充點
 - 新的觸發來源：在觸發表加一列，發出對應事件即可。
-- 主動式主 bot：proactive 模組判斷後呼叫 `Trigger`，觸發種類為 `proactive`。
+- 主動式主 bot：proactive 模組判斷後呼叫 `Trigger`，觸發種類為 `proactive`。「要不要主動做」的判斷留在 proactive。
 - 更精細的排程策略（例如依預算優先）：替換排程器的取出函式。
 
 ## 驗收重點
-- 迴圈防護每條規則都有測試，包括兩個 bot 互相 @ 的情境。
+- 迴圈防護每條規則都有測試，包括兩個 bot 互相 @ 的情境；上限數值改由假的 governance 提供時，行為跟著改。
+- orchestrator 的測試裡沒有「誰可以做什麼」的案例；那些案例在 messaging、bots、sharing、governance 的測試裡。
 - 併發上限與每人輪流在壓力測試下成立。
 - parked 的執行在伺服器重啟後仍能被結果喚醒。
 - 平台額外延遲：熱 ≤ 300ms、冷 ≤ 1.5s（GOALS §8.2）。

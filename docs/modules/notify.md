@@ -23,7 +23,7 @@ Prefs: Get / Set(ctx, p Principal, prefs) error
 
 ## 事件
 - 發出：—
-- 訂閱：`approval.requested`、`approval.resolved`、`access.requested`、`access.resolved`、`browser.handoff_needed`、`task.completed`、`run.state_changed`（失敗時）、`budget.threshold`、`audit.appended`（被管理員查詢時）、`message.created`（bot @ 人、`notify.owner`）、`credential.status_changed`
+- 訂閱：`approval.requested`、`approval.resolved`、`approval.expired`、`access.requested`、`access.resolved`、`browser.handoff_needed`、`task.completed`、`chain.halted`（通知擁有者）、`run.state_changed`（失敗時）、`budget.threshold`、`audit.appended`（被管理員查詢時）、`message.created`（bot @ 人、`notify.owner`）、`credential.status_changed`、`schedule.created`（需要核准時）、`device.paired`（告知本人有新裝置）、`device.revoked`（刪除該裝置的推播訂閱）
 
 ## 需要注入的介面
 ```go

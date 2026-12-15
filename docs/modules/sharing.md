@@ -32,6 +32,7 @@ RevokeGrant(ctx, owner Principal, grantID) error
 ListRequests / ListGrants(ctx, p Principal, filter) (...)
 
 // 管理員
+AdminQuery(ctx, admin Principal, targetUserID, question string) (RunID, error)
 AdminBrowse(ctx, admin Principal, targetUserID, path) ([]FileEntry, error)
 AdminDownload(ctx, admin Principal, targetUserID, path) (io.ReadCloser, error)
 
@@ -45,10 +46,14 @@ CanRead(ctx, p Principal, ownerID, path) (bool, Reason)
 
 ## 需要注入的介面
 ```go
-type GuestRunner interface {           // orchestrator 實作
+type GuestRunner interface {           // orchestrator 實作，組裝層轉接
     RunGuest(ctx, GuestContext, question string) (Answer, error)
 }
+type AdminRunner interface {           // orchestrator 實作，組裝層轉接
+    RunAdmin(ctx, AdminContext, question string) (RunID, error)
+}
 ```
+`GuestContext`、`AdminContext` 是 sharing 的型別，只放執行需要的資料（對方的主 bot、房間、臨時目錄或被查者）。規則都在 sharing 檢查完才交出去，orchestrator 照規格執行。
 
 ## 運作方式
 
@@ -84,7 +89,8 @@ type GuestRunner interface {           // orchestrator 實作
 7. 請求 7 天沒有決定 → `expired`。
 
 ### 管理員存取
-- `AdminBrowse`、`AdminDownload` 以及 orchestrator 的 `RunAdminQuery`，每次都寫稽核，`target_user_id` 是被查者。
+- `AdminQuery`：檢查呼叫者有 `admin.read` → 寫稽核 → 建立或沿用 admin_query 房間 → 經 `AdminRunner.RunAdmin` 以唯讀模式執行被查者的 bot。之後的每個問題與每次檔案瀏覽也寫稽核。
+- `AdminBrowse`、`AdminDownload`、`AdminQuery` 每次都寫稽核，`target_user_id` 是被查者。
 - 被查者在「我 → 存取紀錄」即時看到誰、何時、查了什麼；可以選擇也收到推播。
 
 ## 擴充點

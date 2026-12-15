@@ -82,7 +82,7 @@ L1 基礎層   store  bus  audit  vault  host
 
 **依賴方向**：上層匯入下層。L3 → L2 → L1；L4 匯入全部。領域層內部依照 §4.2 的層次由上往下匯入。
 
-**Go 套件對應**：`server/internal/foundation/<name>`、`server/internal/domain/<name>`、`server/internal/edge/<name>`。CI 用 `go list -deps` 檢查匯入方向符合本節與 §4.2，讓架構在程式碼層面自動維持。
+**Go 套件對應**：`server/internal/foundation/<name>`、`server/internal/domain/<name>`、`server/internal/edge/<name>`。CI 的 `server/tools/archcheck` 用 `go list -deps` 檢查匯入方向符合本節與 §4.2，並檢查 bus 事件符合 [contracts/events.md](./contracts/events.md)（§5），讓架構在程式碼層面自動維持。
 
 ---
 
@@ -100,7 +100,7 @@ L1 基礎層   store  bus  audit  vault  host
 | [identity](./modules/identity.md) | L2 | 使用者、角色、裝置、配對；人與 bot 的身分與能力 | users, devices, pair_codes, run_tokens |
 | [bots](./modules/bots.md) | L2 | bot 的定義、主 bot、bot 目錄 | bots |
 | [messaging](./modules/messaging.md) | L2 | 房間、訊息、序號、@ 解析、搜尋、已讀 | rooms, room_members, messages, read_marks |
-| [orchestrator](./modules/orchestrator.md) | L2 | 把觸發變成執行：排隊、併發、分派、迴圈防護、續跑 | runs, tasks, chains |
+| [orchestrator](./modules/orchestrator.md) | L2 | 把觸發變成執行：排隊、併發、分派任務的狀態、迴圈防護、續跑；只做排程與串接，規則留在擁有的模組 | runs, tasks, chains |
 | [engine](./modules/engine.md) | L2 | 選引擎、啟動與監管引擎程序、把引擎事件正規化 | engine_sessions |
 | [contextpack](./modules/contextpack.md) | L2 | 組裝每次執行的指令檔與輸入 | — |
 | [policy](./modules/policy.md) | L2 | 風險分級、放行決策、核准的生命週期 | policy_rules, approvals, passes |
@@ -122,6 +122,8 @@ L1 基礎層   store  bus  audit  vault  host
 
 每個領域模組只匯入「比自己低的層次」與 L1。這張表是匯入規則的唯一來源，CI 依此檢查。
 
+orchestrator 在最上層，所有流程都經過它，所以它的這一列是上限：要多匯入一個模組，先在 [DECISIONS](./DECISIONS.md) 記一筆理由再改表（[orchestrator 的職責邊界](./modules/orchestrator.md#職責邊界)）。sharing 用到它的地方（訪客問答、管理員查詢）經由注入介面，型別在組裝層轉接，所以這裡不列 sharing。
+
 | 層次 | 模組 | 匯入的領域模組 |
 |---|---|---|
 | 1 | identity | — |
@@ -139,7 +141,7 @@ L1 基礎層   store  bus  audit  vault  host
 | 4 | sharing | identity、files、bots、governance |
 | 5 | contextpack | bots、messaging、files、governance |
 | 5 | engine | credentials、governance、policy |
-| 6 | orchestrator | identity、bots、messaging、sharing（型別）、contextpack、engine、governance |
+| 6 | orchestrator | identity、bots、messaging、contextpack、engine、governance |
 
 ```
 層次 6   orchestrator
@@ -162,13 +164,21 @@ L1       store   bus   audit   vault   host
 |---|---|---|
 | **直接呼叫**（往下匯入） | 需要對方的結果才能繼續 | orchestrator 呼叫 `engine.Start(spec)` |
 | **注入介面**（往上呼叫） | 下層模組需要上層的能力 | sharing 定義 `GuestRunner` 介面，orchestrator 實作，組裝層把兩者接起來 |
-| **事件**（bus） | 一件事發生後，其他模組各自反應 | policy 發出 `approval.resolved`；orchestrator 續跑、notify 收回通知、gateway 更新畫面 |
+| **事件**（bus） | 一件事發生後，其他模組各自反應；發出者不需要結果 | policy 發出 `approval.resolved`；orchestrator 續跑、notify 收回通知、gateway 更新畫面 |
 
 **介面由使用方定義**：需要別人能力的模組，在自己的套件裡宣告一個小介面，只放自己用到的方法。組裝層負責注入實作。這讓每個模組都能用假的實作單獨測試。
 
 **用例放在擁有它的模組**：一個用例（例如「問別人的主 bot」）的完整步驟寫在擁有該業務的模組（sharing），邊界層只做協定翻譯。同一個用例從 UI（gateway）或從 bot（mcp）進來，走的是同一段程式。
 
+**orchestrator 只做排程與串接**：它擁有執行、任務、鏈的狀態，負責排隊、併發、啟動與續跑、迴圈防護的計數。「誰該回應」「能不能分派」「誰看得到什麼」「上限是多少」這類規則放在擁有資料的模組，orchestrator 呼叫它們的用例。哪些事歸誰，見 [orchestrator 的職責邊界](./modules/orchestrator.md#職責邊界)。
+
 **狀態以資料表為準，事件用來喚醒**：事件是行程內的、即時的；每個模組的持久狀態在自己的資料表。重啟後各模組從自己的表恢復（例如 orchestrator 把未完成的執行標成 interrupted）。
+
+**事件清單由機器檢查**：事件越多，誰聽誰越容易看不出來，所以事件和匯入一樣有唯一來源與自動檢查。
+- [contracts/events.md](./contracts/events.md) 是唯一來源：每個事件的名稱、唯一的發出模組、欄位、訂閱模組。
+- 每個模組只拿到 `bus.For("<模組名>")` 建立的用戶端；發佈不是自己發出的事件、訂閱沒列出自己的事件，都會被拒絕。
+- 登記表測試、archcheck 的發佈點掃描、組裝測試的實際訂閱比對、模組文件比對，任何一處和 events.md 不同 CI 就失敗（細節見該契約的「怎麼檢查」）。
+- 事件只陳述已經發生的事，不帶命令；需要對方做事或需要結果時，用直接呼叫或注入介面。
 
 ---
 
@@ -314,7 +324,8 @@ Alca-bots/
 │   ├── internal/foundation/     store, bus, audit, vault, host
 │   ├── internal/domain/         16 個領域模組，一個模組一個套件
 │   ├── internal/edge/           gateway, mcp, llmproxy, control
-│   └── pkg/protocol/            對外契約型別（產生 TS）
+│   ├── pkg/protocol/            對外契約型別（產生 TS）
+│   └── tools/archcheck/         CI 的架構檢查：匯入方向（§4.2）、bus 事件（contracts/events.md）
 ├── web/                         Web UI（PWA 與伺服器上的 Mac App 共用）
 ├── apps/macos/Alca/             Mac App（只在伺服器主機）
 ├── apps/macos/AlcaServer/       Server App

@@ -32,21 +32,28 @@ Open(path string, opts Options) (*DB, error)
 
 ## bus
 
-**職責**：行程內的型別化事件匯流排，讓模組在「某件事發生後」各自反應。
+**職責**：行程內的型別化事件匯流排，讓模組在「某件事發生後」各自反應，並確保誰發、誰聽都和 [contracts/events.md](../contracts/events.md) 一致。
 
 **運作方式**
-- 事件型別定義在 [contracts/events.md](../contracts/events.md)，對應 Go 型別放在 `bus/events.go`。
+- 事件清單的唯一來源是 [contracts/events.md](../contracts/events.md)。對應的 Go 程式：
+  - `bus/events.go`：每個事件一個常數與一個 payload 型別（只有 id 與小欄位）。
+  - `bus/registry.go`：`Registry`，每個事件登記發出模組、訂閱模組、payload 型別。
+  - `bus/registry_test.go`：解析 events.md 的表格，與 `Registry` 比對，不同就失敗。
+- **模組拿到的是綁定名稱的用戶端**：`cmd/alcad` 為每個模組呼叫 `bus.For("<模組名>")`，模組只拿得到這個用戶端。`Publish` 檢查登記的發出者是自己，`Subscribe` 檢查自己列在訂閱者裡；不符合時回傳錯誤，測試與開發建置直接 panic。
 - 發佈是非阻塞的：每個訂閱者有自己的有界佇列與處理協程，一個慢的訂閱者只影響自己。
 - 佇列滿時記錄警告並丟棄最舊的事件；需要可靠性的狀態都存在發出者的資料表，訂閱者可以從表裡補查。
 - 事件帶 `id`、`ts`、`user_ids`（相關使用者，供 gateway 分流）。
+- `Subscriptions()` 回傳目前實際註冊的 (模組, 事件)，給組裝測試比對登記表。
 
 **提供的操作**
 ```go
-Publish(ctx, ev Event)
-Subscribe(name string, types []EventType, handler func(ctx, Event), opts SubOptions) Unsubscribe
+For(module string) *Client                     // 組裝層使用
+(*Client) Publish(ctx, ev Event) error
+(*Client) Subscribe(types []EventType, handler func(ctx, Event), opts SubOptions) (Unsubscribe, error)
+Subscriptions() []Subscription                 // 測試使用
 ```
 
-**驗收重點**：慢訂閱者不拖慢發佈者；關閉時把佇列中的事件處理完（有逾時）。
+**驗收重點**：慢訂閱者不拖慢發佈者；關閉時把佇列中的事件處理完（有逾時）；發佈或訂閱不在登記表上的組合會被拒絕；events.md 和 `Registry` 任何一處不同時測試失敗。
 
 ---
 

@@ -44,11 +44,13 @@ Prices: List / Set
   "guest_qa_daily_quota": 20,
   "run_limits": { "max_minutes": 30, "max_tool_calls": 200 },
   "loop_guard": { "max_hops": 8, "max_runs": 20, "max_ping_pong": 3 },
+  "delegation": { "max_depth": 2 },
   "retention": { "run_logs_days": 30 }
 }
 ```
 - 團隊層級（`scope=org`）是預設；個人層級只存要覆寫的欄位。`Effective` 合併兩者。
 - 全域上限（同時執行 6 個、同時瀏覽器實例 3 個）放在 `alca.toml`，屬於主機容量設定。
+- 其他模組用到的上限數值（併發、迴圈防護、分派深度、單次執行上限）都以這裡的團隊政策為預設，使用它的模組不寫死數字。
 
 ### 預算
 - 只計算 API 模式的花費（經 llmproxy 的呼叫）。

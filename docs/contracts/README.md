@@ -5,7 +5,7 @@
 | 契約 | 兩端 | 型別的單一來源 |
 |---|---|---|
 | [client-api.md](./client-api.md) | Web UI ↔ gateway | `server/pkg/protocol`（產生 TS） |
-| [events.md](./events.md) | 領域模組 ↔ 領域模組（bus） | `server/internal/foundation/bus/events.go` |
+| [events.md](./events.md) | 領域模組 ↔ 領域模組（bus） | events.md 本身；`server/internal/foundation/bus/events.go` 與 `registry.go` 由測試對照它 |
 | [engine-events.md](./engine-events.md) | 引擎轉接器 ↔ orchestrator | `server/internal/domain/engine/events.go` |
 | [mcp-tools.md](./mcp-tools.md) | bots ↔ mcp | `server/internal/edge/mcp/tools.go` |
 | [rpc.md](./rpc.md) | alcad ↔ helper、sessiond、shim、Server App；Web UI ↔ Mac 外殼 | `server/pkg/protocol/rpc` 與 `web/src/bridge` |

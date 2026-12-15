@@ -20,6 +20,7 @@ type BuildInput struct {
     Bot       Bot
     Room      Room
     Trigger   TriggerInfo    // 人類訊息、@、續跑結果、排程
+    Task      *TaskInfo      // 分派任務：task id 與程式專案（有專案時用 worktree 當工作目錄）
     GuestDir  string         // guest 模式：sharing 準備的團隊可見內容目錄
 }
 
@@ -79,6 +80,10 @@ type ToolCatalog interface {             // mcp 實作，見 modules/mcp.md 的�
 | normal | 全部 8 項 | `workspace/`，或分派任務的 worktree |
 | guest | 平台規則（訪客版）、工具目錄（只有 guest 可用的工具）、persona、team-notes、團隊可見內容的索引 | sharing 準備的臨時目錄 |
 | admin_query | 平台規則（唯讀版）、工具目錄（只有 admin_query 可用的工具）、persona、memory、房間資訊 | `workspace/`（唯讀） |
+
+### 工作目錄
+- normal 模式預設是 `workspace/`。
+- 分派任務帶有程式專案時，呼叫 `files.CreateWorktree(user, repo, taskID)` 取得 `projects/<repo>/.worktrees/<task>`；同一個任務再次組裝時沿用同一個目錄。orchestrator 只傳入任務資訊。
 
 ### 寫入
 `Bundle` 由 engine 在啟動前寫進 `<home>/.alca/runs/<run>/` 與工作目錄；執行結束後保留 run 目錄 7 天以便除錯。
