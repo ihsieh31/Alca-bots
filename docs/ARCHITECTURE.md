@@ -84,7 +84,7 @@ L1 基礎層   store  bus  audit  vault  host
 
 **依賴方向**：上層匯入下層。L3 → L2 → L1；L4 匯入全部。領域層內部依照 §4.2 的層次由上往下匯入。
 
-**Go 套件對應**：`server/internal/foundation/<name>`、`server/internal/domain/<name>`、`server/internal/edge/<name>`。CI 的 `server/tools/archcheck` 用 `go list -deps` 檢查匯入方向符合本節與 §4.2，並檢查 bus 事件符合 [contracts/events.md](./contracts/events.md)（§5）、已啟用流程的對應檢查（[STAGES.md](./STAGES.md)）、假程式只被單元測試匯入（[TESTING.md](./TESTING.md)），讓架構在程式碼層面自動維持。
+**Go 套件對應**：`server/internal/foundation/<name>`、`server/internal/domain/<name>`、`server/internal/edge/<name>`。M1 起，CI 的 `server/tools/archcheck` 用 `go list -deps` 檢查匯入方向符合本節與 §4.2，並檢查 bus 事件符合 [contracts/events.md](./contracts/events.md)（§5）、已啟用流程的對應檢查（[STAGES.md](./STAGES.md)）、假程式只被單元測試匯入（[TESTING.md](./TESTING.md)），讓架構在程式碼層面自動維持。
 
 ---
 
@@ -174,7 +174,7 @@ L1       store   bus   audit   vault   host
 
 **orchestrator 只做排程與串接**：它擁有執行、任務、鏈的狀態，負責排隊、併發、啟動與續跑、迴圈防護的計數。「誰該回應」「能不能分派」「誰看得到什麼」「上限是多少」這類規則放在擁有資料的模組，orchestrator 呼叫它們的用例。哪些事歸誰，見 [orchestrator 的職責邊界](./modules/orchestrator.md#職責邊界)。
 
-**狀態以資料表為準，事件用來喚醒**：事件是行程內且可能漏收的。會建立或續跑工作的流程要有讀取擁有者狀態的補查機制與穩定去重鍵；事件不是工作進度的唯一來源。試點的訊息、回覆和重啟見 [LEAN-PILOT](./LEAN-PILOT.md#2-訊息輸入與-run)；[跨人交付](./LEAN-PILOT.md#3-雙人試點從選檔到回到工作) 由 Sharing 保存在同一筆交易，audit 可按持久收據追上。
+**狀態以資料表為準，事件用來喚醒**：事件是行程內且可能漏收的。會建立或續跑工作的流程要有讀取擁有者狀態的補查機制與穩定去重鍵；事件不是工作進度的唯一來源。試點的訊息、回覆和重啟見 [LEAN-PILOT](./LEAN-PILOT.md#2-每個-run-讀哪份輸入)；[跨人交付](./LEAN-PILOT.md#3-雙人試點人請人批人下載) 全在 Sharing 自己的交易裡（不跨模組），audit 之後按收據 ID 追上。
 
 **事件清單由機器檢查**：事件越多，誰聽誰越容易看不出來，所以事件和匯入一樣有唯一來源與自動檢查。
 - [contracts/events.md](./contracts/events.md) 是唯一來源：每個事件的名稱、唯一的發出模組、欄位、訂閱模組。
@@ -329,7 +329,7 @@ Alca-bots/
 │   ├── internal/fakes/          外部程式的重播器與錄製檔，只給單元測試（TESTING.md）
 │   ├── hosttests/               主機測試，build tag host，接真程式（TESTING.md）
 │   ├── pkg/protocol/            對外契約型別（產生 TS）
-│   └── tools/archcheck/         CI 的架構檢查：匯入方向（§4.2）、bus 事件（contracts/events.md）、階段（STAGES.md）、假程式的匯入（TESTING.md）
+│   └── tools/archcheck/         CI 的架構檢查（M1 起；M0 只有 spikes/ 與 verify/）：匯入方向（§4.2）、bus 事件（contracts/events.md）、階段（STAGES.md）、假程式的匯入（TESTING.md）
 ├── web/                         Web UI（PWA 與伺服器上的 Mac App 共用）
 ├── apps/macos/Alca/             Mac App（只在伺服器主機）
 ├── apps/macos/AlcaServer/       Server App

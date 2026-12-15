@@ -1,7 +1,7 @@
 # 契約：Client API（Web UI ↔ gateway）
 
 基底：`https://alca.<tailnet>.ts.net/api/v1`
-驗證：試點手機網頁用同源裝置 session（見下節）；後續原生或其他客戶端可使用 `Authorization: Bearer <裝置 token>`。
+驗證：試點手機網頁只用同源裝置 session cookie（見下節），不用 Bearer：瀏覽器原生的 `WebSocket` 不能自訂 `Authorization` header，而 cookie 對 `fetch` 與日後的 WebSocket 都有效。後續原生或其他客戶端可使用 `Authorization: Bearer <裝置 token>`。
 格式：JSON；時間是 RFC 3339；ID 是有前綴的字串（`usr_`、`bot_`、`room_`、`msg_`、`run_`、`task_`、`apr_`、`req_`、`grt_`、`dev_`）。
 
 ## 錯誤格式
@@ -21,12 +21,12 @@
 | `GET /rooms/{id}/messages`、`GET /runs?room_id=…` | 返回可見訊息的固定 ID/seq、run 的狀態／目前嘗試及已提交的最終訊息 ID。可用最近一頁與活動 run，舊資料另讀。 |
 | `POST /rooms/{id}/messages` | `{client_id, text, workspace_version?}`；未指定時採當下房間登記的版本，並和訊息一起保存。提交後回 `{id, seq}`，重送同內容回同一筆。前端保留該 ID 直到確定送達；最終回覆以訊息 ID 合併。 |
 | `POST /runs/{id}/cancel`、`POST /runs/{id}/resume` | 取消回傳目前狀態，worker 收完程序後顯示已停止。續跑帶 `client_id` 與 `expected_attempt_id`，重試同意圖回同一嘗試；如需改用原快照開新回合，先請人確認。 |
-| `GET /stream` | 同源 cookie 認證的 HTTP 串流，`Content-Type: application/x-ndjson`，停用快取。逐行 JSON：`ready`、`refresh`（資源類別）、`run.delta`（run、attempt、片段序號、文字）及心跳。先完成訂閱才送 `ready`；失效時關閉串流。 |
+| `GET /stream` | 第一版即時通道：前端用同源 `fetch` 讀這條串流（不是 WebSocket），以 cookie 認證；`Content-Type: application/x-ndjson`，停用快取。逐行 JSON：`ready`、`refresh`（資源類別）、`run.delta`（run、attempt、片段序號、文字）及心跳。先完成訂閱才送 `ready`；失效時關閉串流。 |
 | `GET /access-requests`、`POST /access-requests`（M1P） | 只列與目前身份相關的請求。建立帶 `client_id`、對象、用途及可選的來源 run ID。來源 run 只在請求者的畫面用來返回工作。 |
 | `POST /access-requests/{id}/decide`、`POST /access-requests/{id}/cancel`（M1P） | 本人作決定，核准用 multipart 帶固定決定鍵與自己確認的檔案；請求者可撤回待決項。回應原本或新提交的終態，內容不同的核准重送回衝突。 |
 | `GET /deliveries/{id}`（M1P） | Sharing 重新驗證 session 對應的請求者與交付 ID，追加授權下載收據再回檔。以附件下載回應、停用共用快取，不揭露主機路徑。 |
 
-**重連**：先收 `ready` 再讀訊息、run 及適用的收件匣。快照請求飛行中收到 `refresh` 就再讀一次，維持單一進行中的刷新以避免舊回應蓋掉新狀態。喚醒或串流片段丟失時，頁面回前景和定期刷新照樣讀到最終狀態；缺片段就停止拼接該段臨時預覽，以持久的最終訊息取代。登出與撤銷後清掉客戶端的舊資料。
+**重連**：串流斷線就重新 `fetch` 一次 `/stream`（指數退避），先收 `ready` 再讀訊息、run 及適用的收件匣。快照請求飛行中收到 `refresh` 就再讀一次，維持單一進行中的刷新以避免舊回應蓋掉新狀態。喚醒或串流片段丟失時，頁面回前景和定期刷新照樣讀到最終狀態；缺片段就停止拼接該段臨時預覽，以持久的最終訊息取代。登出與撤銷後清掉客戶端的舊資料。
 
 ## REST 資源
 
@@ -78,7 +78,7 @@
 
 ## 完整平台：即時串流（`GET /stream`，WebSocket）
 
-啟用事件重播後可協商 WebSocket；瀏覽器沿用有效的同源 session cookie，升級時檢查 `Origin`，後續持續檢查撤銷。REST 與第一版 HTTP 串流可各自保持相容。
+試點不實作本節。啟用事件重播後可協商 WebSocket；瀏覽器沿用有效的同源 session cookie，升級時檢查 `Origin`，後續持續檢查撤銷。REST 與第一版 HTTP 串流可各自保持相容。
 
 **客戶端 → 伺服器**
 | 訊息 | 說明 |

@@ -46,15 +46,16 @@ orchestrator 只做**排程與串接**：它擁有 run、觸發游標、嘗試�
 
 ## 試點的狀態與提交順序
 
-M1 在同一筆交易保存 `room_cursor(room_id, last_seq)`、對應的 run 與 `trigger_seq`。run 以 `(trigger_message_id, bot_id)` 唯一。啟動前保存不可變輸入版本與嘗試 ID，只有目前嘗試的事件會採納。訊息、最終回覆與狀態恢復由 [試點順序](../LEAN-PILOT.md#2-訊息輸入與-run) 定義。續跑以使用者的請求鍵去重；取消意圖提交後由 worker 收尾，與最終回覆按同一 run 序列化。
+M1 在同一筆交易保存 `room_cursor(room_id, last_seq)`、對應的 run 與 `trigger_seq`。run 以 `(trigger_message_id, bot_id)` 唯一。啟動前由 contextpack 寫好輸入快照（觸發訊息、可讀範圍、工作區版本），orchestrator 只存它的 ID 與新的 `attempt_id`；只有目前嘗試的事件會採納。訊息、最終回覆與狀態恢復由 [試點順序](../LEAN-PILOT.md#2-每個-run-讀哪份輸入) 定義。續跑以使用者的請求鍵去重；取消意圖提交後由 worker 收尾，與最終回覆按同一 run 序列化。
 
-M1P 的人對人交付在 Sharing 保存，從原房間明確送出下一則工作。加入模型自動交接時，先寫可重送的等待意圖，再建立 Sharing 請求；依終態與等待代次以本模組交易保存消費收據和下一步，詳見 [雙人試點](../LEAN-PILOT.md#3-雙人試點從選檔到回到工作)。
+M1P 的人對人交付全在 Sharing，orchestrator 不參與；請求者拿到檔案後從原房間送出下一則工作，走一般的訊息流程。核准後自動叫 bot 續跑不在試點範圍，理由見 [雙人試點](../LEAN-PILOT.md#3-雙人試點人請人批人下載)。
 
 ## 擁有的資料
 ```
-runs(id, bot_id, room_id, chain_id, task_id, trigger_kind, trigger_ref, mode[normal|guest|admin_query],
-     state, engine, credential_source, engine_session_id, queued_at, started_at, ended_at,
-     tokens_in, tokens_out, cost_usd, error_code, parked_on)
+runs(id, bot_id, room_id, chain_id, task_id, trigger_kind, trigger_ref, trigger_seq, input_snapshot_id,
+     mode[normal|guest|admin_query], state, current_attempt_id, engine, credential_source,
+     engine_session_id, queued_at, started_at, ended_at, tokens_in, tokens_out, cost_usd, error_code, parked_on)
+run_attempts(id, run_id, n, worker_member_id, state, started_at, ended_at)   -- 每次嘗試一列
 tasks(id, parent_run_id, room_id, assignee_bot_id, title, instructions, files_json, state, depth,
       result_message_id, created_at, completed_at)
 chains(id, root_kind[message|schedule|system], root_ref, hops, runs_count, cost_usd, halted_reason)
@@ -154,4 +155,5 @@ ListRuns(ctx, by Principal, filter) ([]Run, error)
 - orchestrator 的測試裡沒有「誰可以做什麼」的案例；那些案例在 messaging、bots、sharing、governance 的測試裡。
 - 併發上限與每人輪流在壓力測試下成立。
 - parked 的執行在伺服器重啟後仍能被結果喚醒。
+- 試點的 [R1–R6](../TESTING.md#試點必測案例) 在真 SQLite 上以停機點重現。
 - 平台額外延遲：熱 ≤ 300ms、冷 ≤ 1.5s（GOALS §8.2）。

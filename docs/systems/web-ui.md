@@ -28,7 +28,7 @@ web/src/
 │   ├── bots/         bot 管理、persona、排程（主 bot 的「主動」頁籤位置）
 │   ├── handoff/      登入接手的遠端分頁畫面
 │   └── admin/        成員、政策、預算、價格、團隊憑證、工具分類、稽核、用量報表
-├── sync/         唯一和伺服器說話的地方：REST 客戶端、WebSocket、event_log 補齊、IndexedDB 快取
+├── sync/         唯一和伺服器說話的地方：REST 客戶端、即時串流（試點 fetch 串流，後續 WebSocket）、event_log 補齊、IndexedDB 快取
 ├── protocol/     由 server/pkg/protocol 產生的型別
 ├── bridge/       原生能力介面：web.ts（PWA）、macos.ts（Mac 外殼）
 ├── ui/           共用元件（按鈕、清單、卡片、對話框、Markdown 顯示）
@@ -42,8 +42,9 @@ web/src/
 
 ## sync：資料與即時同步
 - **狀態**：每種資源一個 Signal store（rooms、messages by room、runs、approvals、…），由 sync 寫入，features 讀取。
-- **即時**：一條 WebSocket；收到事件更新對應 store。
-- **補齊**：送 `hello{last_ev_seq}`；收到 `resync_required` 時重新抓取房間列表與各房間最新一頁。
+- **即時（試點）**：用同源 `fetch` 讀 `GET /api/v1/stream` 的 NDJSON 串流，cookie 自動帶上；斷線就重連，收到 `ready` 後重讀訊息、run 與收件匣的快照（[Client API](../contracts/client-api.md#手機-web-契約m1m1p)）。
+- **即時（完整平台）**：一條 WebSocket；收到事件更新對應 store。
+- **補齊（完整平台）**：送 `hello{last_ev_seq}`；收到 `resync_required` 時重新抓取房間列表與各房間最新一頁。
 - **樂觀送出**：訊息先以 `client_id` 顯示為「送出中」，收到確認後換成伺服器的 seq。
 - **快取**：IndexedDB 存最近 30 天的訊息與房間列表，上限 200MB，依最後使用時間清除；離線時從快取顯示，輸入框停用並顯示「離線」。
 

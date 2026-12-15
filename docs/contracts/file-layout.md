@@ -15,7 +15,7 @@ ALCA_ROOT = /Library/Application Support/Alca          （root 擁有）
 ALCA_DATA = /Users/Shared/AlcaData                     （_alca 擁有）
 ├── db/alca.sqlite
 ├── vault/
-├── run/                 socket：sessiond.sock、browser.sock、control.sock
+├── run/                 socket：sessiond.sock、browser.sock、control.sock；workers/<name>/worker.sock（目錄 alca-<name>:_alca 0750）
 ├── runs/YYYY/MM/<run_id>.jsonl.zst                   引擎原始事件，保留 30 天
 ├── sandboxes/<id>/work                                沙盒的工作目錄複本（用完刪除）
 ├── guest/<run_id>/                                    訪客問答的臨時目錄（用完刪除）

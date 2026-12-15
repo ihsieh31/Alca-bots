@@ -41,11 +41,11 @@
 - **反應用事件**：發出者把狀態存在自己的表裡，事件用來通知，不帶命令。[contracts/events.md](docs/contracts/events.md) 是事件的唯一來源；要發或要聽一個事件，先改那張表，再改 `bus/registry.go` 與模組文件。模組只拿到 `bus.For("<模組名>")` 的用戶端，沒登記的發佈與訂閱會被拒絕。
 - **資料透過擁有者存取**：每張表屬於一個模組，其他模組呼叫它的介面。
 - **新規則放擁有它的模組，不放 orchestrator**：orchestrator 只做排程與串接（排隊、併發、啟動與續跑、迴圈防護的計數）。誰該回應、能不能做、誰看得到、上限多少，放在擁有那份資料的模組，orchestrator 只加一行呼叫。對照表見 [orchestrator 的職責邊界](docs/modules/orchestrator.md#職責邊界)。審查時看到 orchestrator 裡出現這類判斷，請移到擁有者。
-- CI 的 `server/tools/archcheck` 會依 §4.2 驗證匯入方向，依 events.md 驗證事件的發出者、訂閱者與模組文件，依 [STAGES.md](docs/STAGES.md) 確認啟用流程與檢查範圍，依 [TESTING.md](docs/TESTING.md) 驗證假程式只被單元測試匯入；新增模組或事件時同步更新那些表。
+- M1 起，CI 的 `server/tools/archcheck` 會依 §4.2 驗證匯入方向，依 events.md 驗證事件的發出者、訂閱者與模組文件，依 [STAGES.md](docs/STAGES.md) 確認啟用流程與檢查範圍，依 [TESTING.md](docs/TESTING.md) 驗證假程式只被單元測試匯入；新增模組或事件時同步更新那些表。
 
 ## 分階段實作
 
-先完成 [STAGES.md](docs/STAGES.md) 目前階段對應的使用路徑，再用 `make verify-host` 交付 [GOALS §9](docs/GOALS.md#9-里程碑) 的真機報告，給使用者審查階段調整。M0 用根目錄驗證入口跑 spike；M1 開始加產品與架構檢查。
+先完成 [STAGES.md](docs/STAGES.md) 目前階段對應的使用路徑，再用 `make verify-host` 交付 [GOALS §9](docs/GOALS.md#9-里程碑) 的真機報告，給使用者審查階段調整。M0 只做 [M0 必要檢查](docs/STAGES.md#m0-必要檢查)，程式只放 `spikes/` 與 `verify/`，不建 `server/`；M1 開始加產品與架構檢查。
 
 ## 測試一定接真程式
 
@@ -66,4 +66,4 @@
 - 重要決定記在 [docs/DECISIONS.md](docs/DECISIONS.md)；影響多個模組的決定另寫 ADR 到 `docs/adr/`。
 
 ## 目前階段
-記在 [docs/STAGES.md](docs/STAGES.md#目前階段) 的「目前階段」一行。M0 的工作見 [docs/SPIKES.md](docs/SPIKES.md)，驗證程式放在 `spikes/`。
+記在 [docs/STAGES.md](docs/STAGES.md#目前階段) 的「目前階段」一行。M0 的門檻是 [M0 必要檢查](docs/STAGES.md#m0-必要檢查)，驗證程式放在 `spikes/` 與 `verify/`。

@@ -68,7 +68,7 @@ audit_log(id, ts, actor_kind[user|bot|system], actor_user_id, actor_bot_id, acti
 ```
 
 **運作方式**
-- 同一交易才能承諾的跨人交付稽核，由用例擁有者（Sharing）先保存不可變收據。統一稽核索引啟用後，以收據 ID 冪等匯入雜湊鏈；通知遺漏可從擁有者補查，來源收據仍是提交證據。
+- 交易不跨模組，所以 M1P 的跨人交付不在同一交易呼叫 audit：Sharing 在自己的交易裡寫交付與自己的收據表。M3 啟用 audit 後，以收據 ID 冪等匯入雜湊鏈；匯入漏掉時從 Sharing 補查，Sharing 的收據仍是交付當下的原始證據。
 - `hash = SHA-256(prev_hash || 本列內容的正規化 JSON)`。`Verify` 從頭重算，可偵測任何竄改。
 - 寫入走 store 的單一寫入協程，保證順序。
 - 每次寫入發出 `audit.appended`，gateway 推給 `target_user_id` 的裝置，讓被查者即時看到。
@@ -146,7 +146,8 @@ type Platform interface {
 ```
 
 **運作方式**
-- `Accounts`、`Spawner` 經由 unix socket 呼叫 alca-helper，格式見 [contracts/rpc.md](../contracts/rpc.md#alca-helper)。
+- 試點（M1／M1P）沒有 alca-helper：`Spawner` 由該成員的 `alcad worker` 實作，worker 本身已由 launchd 以成員帳號啟動，`_alca` 不切換身分。帳號由管理者手動建立，步驟與檢查見 [server.md](../systems/server.md#兩位成員的-worker-怎麼以不同-os-帳號啟動)。
+- M3 起，`Accounts`、`Spawner` 經由 unix socket 呼叫 alca-helper，格式見 [contracts/rpc.md](../contracts/rpc.md#alca-helper)。
 - `Session` 經由 unix socket 呼叫 alca-sessiond，格式見 [contracts/rpc.md](../contracts/rpc.md#alca-sessiond)。
 - 每個介面都有記憶體內的假實作（`hosttest`），讓領域模組的測試不需要真的建帳號或開容器。
 

@@ -18,7 +18,7 @@ event_log(user_id, ev_seq, ts, type, payload_json)      -- 客戶端補齊用，
 ## 提供的端點
 - `GET /`：Web UI（PWA）靜態檔，含 Service Worker 與 manifest。
 - `/api/v1/...`：REST，資源清單見 [contracts/client-api.md](../contracts/client-api.md)。
-- `GET /api/v1/stream`：WebSocket 即時串流。
+- `GET /api/v1/stream`：試點是同源 cookie 認證的 HTTP 串流（NDJSON，前端用 `fetch` 讀）；完整平台加上 WebSocket 與事件重播。
 - `GET /api/v1/handoff/{id}/stream`：登入接手畫面的 WebSocket（轉給 browser）。
 
 ## 事件
@@ -37,7 +37,7 @@ event_log(user_id, ev_seq, ts, type, payload_json)      -- 客戶端補齊用，
 
 ### 驗證
 每個請求：
-1. 讀裝置 session cookie（同源瀏覽器）或 `Authorization: Bearer <裝置 token>`（其他客戶端）；
+1. 讀裝置 session cookie（同源瀏覽器；試點只有這種）或 `Authorization: Bearer <裝置 token>`（後續的原生或其他客戶端，瀏覽器不用）；
 2. 用 tsnet `WhoIs` 取得來源節點；
 3. 呼叫 Identity 驗證裝置，取得 `Principal`；僅在網路層的節點有可驗證來源時才另用該資訊。
 4. 檢查路由宣告的能力。

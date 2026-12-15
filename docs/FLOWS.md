@@ -62,7 +62,7 @@
 
 ## F9 跨人取檔
 
-M1P 先驗 [使用者對使用者的交接](./LEAN-PILOT.md#3-雙人試點從選檔到回到工作)。後續加上 bot 提案、推播、長期授權及自動續跑時，沿用原請求與收據：
+M1P 只做 [人請、人批、人下載](./LEAN-PILOT.md#3-雙人試點人請人批人下載)。下面是完整平台的版本；其中第 3 步的自動續跑要先另寫設計，解決「請求已建立、run 還沒記下在等哪個請求」時重啟的接回問題，再加入：
 1. A 的 bot 呼叫 `files.request(B, "Q3 報告", reason)` → **sharing** `RequestFiles` → `access.requested` → **notify** 推播給 B。A 的 bot 收到「已送出 #req」並結束回合。
 2. B 在收件匣勾選檔案、選授權方式（單次／限時／長期）→ **sharing** `DecideRequest`。
 3. **files** `Deliver` 到 A 的 `inbox/B/<req>/` → **sharing** 提交交付與稽核收據 → `access.resolved` 喚醒 **orchestrator** 補查，從持久等待意圖排入後續工作，帶入已授權的交付參照。
@@ -90,7 +90,7 @@ M1P 先驗 [使用者對使用者的交接](./LEAN-PILOT.md#3-雙人試點從選
 ## F14 伺服器重啟
 1. **store** 開啟 SQLite；**orchestrator** 先補查未排程的已提交訊息、已有最終訊息但未標完成的 run。M1P 由 **sharing** 讓收件匣按持久狀態補回交付；機器交接啟用後再補查 parked 的等待意圖與已完成請求。
 2. `queued` 繼續排程；執行中但沒有最終訊息的 run 先確認舊程序已停，再標 interrupted 讓人續跑。取消中的 run 繼續收尾。後期啟用 sandbox、browser 時，各自對帳與清理。
-3. 客戶端重連以持久狀態更新畫面；使用者可對「已中斷」的 run 點「續跑」。試點的故障情境見 [LEAN-PILOT](./LEAN-PILOT.md#必測的故障窗口)。
+3. 客戶端重連以持久狀態更新畫面；使用者可對「已中斷」的 run 點「續跑」。試點的故障情境見 [TESTING](./TESTING.md#試點必測案例)。
 
 ## F15 設定訂閱登入
 1. 「我 → 憑證 → ChatGPT 訂閱」→ **credentials** `StartSubscriptionLogin` → **host** 以成員帳號執行 `codex login --device-auth` → 客戶端顯示網址與代碼。
