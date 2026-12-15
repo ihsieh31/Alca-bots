@@ -19,9 +19,9 @@
 
 | 對象 | 真的程式或裝置 | 模組 | 從哪個階段 |
 |---|---|---|---|
-| Claude Code | `claude`，版本由 `version.json` 鎖定 | engine | M1 |
-| Codex | `codex app-server`，版本由 `version.json` 鎖定 | engine | M1 |
-| Tailscale | tsnet 加入真的 tailnet，從另一台裝置經 `*.ts.net` 連入 | gateway | M1 |
+| 目前選用的引擎 | M0 選出的 Claude Code 或 Codex，版本由 `version.json` 鎖定；第二引擎等正式納入階段才加入 | engine | M1 |
+| Tailscale | 真 tailnet 與手機連線；M1 若採主機的 Tailscale 入口，驗實際配置，不預設要求 tsnet | gateway | M1 |
+| 專用工作區與帳號隔離 | M1 驗專用低權限帳號與唯讀工作區；M1P 再用兩個手動配置的真帳號驗互相隔離 | host、files、sharing | M1／M1P |
 | Web Push | 真的 iPhone 主畫面 PWA 與 Mac Safari「加入 Dock」的網頁 App 收到通知 | notify | M4 |
 | 系統帳號 | 由 alca-helper 建立的真 macOS 帳號 | host | M3 |
 | Apple container | `container` | sandbox | M5 |
@@ -51,10 +51,14 @@ Web Push 的到達由裝置上的頁面回報到達時間（沿用 M0 S5 的做�
 
 ## 在哪裡跑
 
-- **伺服器主機**：使用者的 Mac mini（Apple Silicon、macOS 26 以上）。測試用兩個專用 macOS 帳號 `alcatest-a`、`alcatest-b`，各自登入測試用的 Claude 訂閱與 ChatGPT 訂閱；測試資料在 `/Users/Shared/AlcaTest`。
+- **伺服器主機**：使用者的 Mac mini（Apple Silicon、macOS 26 以上）。M1 用一個專用測試帳號登入選定引擎；M1P 起用兩個隔離的專用測試帳號，各自登入。同一份合成測試資料分別放各自唯讀工作區，不將共用目錄當成隔離測試。
 - **同一個腳本，兩種觸發**：`make verify-host` 執行 `verify/verify-host.sh`。
   - 手動：在主機上 repo 的 checkout 裡執行。
   - 自架 runner：主機上的 GitHub Actions 自架 runner，標籤 `alca-host`，只跑 `workflow_dispatch` 與本 repo 自己的分支（不跑 fork 的 PR）。跑完把報告 commit 回該分支。
+
+## 試點故障窗口
+
+[LEAN-PILOT 的測試表](./LEAN-PILOT.md#必測的故障窗口) 規定了資料提交與通知之間、結果提交與 run 結束之間、取消與核准競爭等窗口。可在 CI 用真 SQLite 做可重現的故障測試，但不能取代在 Mac 與 iPhone 接當前真引擎的驗收。每個階段的報告只計已啟用的真程式，不要求先部署後期整合。
 
 ## 報告與 agent 要回報什麼
 
