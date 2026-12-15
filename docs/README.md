@@ -10,6 +10,8 @@
    - [systems/](./systems/)：每個可部署單位（Server、Web UI、Mac App、Server App；兩個 Mac App 都只在伺服器主機）。
 5. [SPIKES.md](./SPIKES.md)：M0 要先實測的前提與對應做法。
 6. [DECISIONS.md](./DECISIONS.md)：重要決定與理由。
+7. [STAGES.md](./STAGES.md)：目前階段，以及每個階段實作哪些模組。
+8. [TESTING.md](./TESTING.md)：三種測試、哪些整合一定接真程式、主機驗證的報告。
 
 ## 文件與程式的對應
 | 文件 | 程式 |

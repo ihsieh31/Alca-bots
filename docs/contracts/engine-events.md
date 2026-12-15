@@ -19,4 +19,4 @@
 
 **錯誤代碼**：`auth_expired`、`quota_exhausted`、`rate_limited`、`provider_error`、`process_crashed`、`stalled`、`invalid_request`。
 
-**轉接器的契約測試**：每種引擎錄一組真實輸出（簡單問答、工具呼叫、核准、錯誤、續接），轉接器把它們轉成本表事件，結果與期望檔比對。
+**轉接器的契約測試**：每種引擎錄一組真實輸出（簡單問答、工具呼叫、核准、錯誤、續接），轉接器把它們轉成本表事件，結果與期望檔比對。錄製檔的格式、來源與對真程式的重驗見 [TESTING.md](../TESTING.md#假的東西放哪裡行為從哪裡來)。

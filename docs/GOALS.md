@@ -196,3 +196,5 @@
 | **M6 Mac App 與 Server App** | 伺服器主機上的兩個 Mac App（本機建置與簽名）、通知、安裝精靈、備份、升級；成員在 Mac 上用網頁 App 的引導 | 新主機（已裝 Xcode）15 分鐘內從零到第一台裝置配對完成；§8 所有指標達標 |
 | **M7 Linux** | Linux 對應的 host 實作 | 功能相同（瀏覽器為無頭 Chromium）；§8 指標達標 |
 | **之後** | 主動式主 bot | 另行設計 |
+
+每個階段只實作 [STAGES.md](./STAGES.md) 列出的模組與範圍，其他模組只留 stub。「完成的判準」要在伺服器主機上以 `make verify-host` 通過才算數，判準裡的形容詞用 §8 的對應指標量測（[TESTING.md](./TESTING.md)）。

@@ -82,7 +82,7 @@ L1 基礎層   store  bus  audit  vault  host
 
 **依賴方向**：上層匯入下層。L3 → L2 → L1；L4 匯入全部。領域層內部依照 §4.2 的層次由上往下匯入。
 
-**Go 套件對應**：`server/internal/foundation/<name>`、`server/internal/domain/<name>`、`server/internal/edge/<name>`。CI 的 `server/tools/archcheck` 用 `go list -deps` 檢查匯入方向符合本節與 §4.2，並檢查 bus 事件符合 [contracts/events.md](./contracts/events.md)（§5），讓架構在程式碼層面自動維持。
+**Go 套件對應**：`server/internal/foundation/<name>`、`server/internal/domain/<name>`、`server/internal/edge/<name>`。CI 的 `server/tools/archcheck` 用 `go list -deps` 檢查匯入方向符合本節與 §4.2，並檢查 bus 事件符合 [contracts/events.md](./contracts/events.md)（§5）、後面階段的模組只有 stub（[STAGES.md](./STAGES.md)）、假程式只被單元測試匯入（[TESTING.md](./TESTING.md)），讓架構在程式碼層面自動維持。
 
 ---
 
@@ -324,14 +324,18 @@ Alca-bots/
 │   ├── internal/foundation/     store, bus, audit, vault, host
 │   ├── internal/domain/         16 個領域模組，一個模組一個套件
 │   ├── internal/edge/           gateway, mcp, llmproxy, control
+│   ├── internal/fakes/          外部程式的重播器與錄製檔，只給單元測試（TESTING.md）
+│   ├── hosttests/               主機測試，build tag host，接真程式（TESTING.md）
 │   ├── pkg/protocol/            對外契約型別（產生 TS）
-│   └── tools/archcheck/         CI 的架構檢查：匯入方向（§4.2）、bus 事件（contracts/events.md）
+│   └── tools/archcheck/         CI 的架構檢查：匯入方向（§4.2）、bus 事件（contracts/events.md）、階段（STAGES.md）、假程式的匯入（TESTING.md）
 ├── web/                         Web UI（PWA 與伺服器上的 Mac App 共用）
 ├── apps/macos/Alca/             Mac App（只在伺服器主機）
 ├── apps/macos/AlcaServer/       Server App
 ├── sandbox/                     沙盒映像定義
 ├── skills/                      平台 skills
-└── spikes/                      M0 驗證程式
+├── spikes/                      M0 驗證程式
+├── verify/                      verify-host.sh、verifycheck、主機驗證報告 reports/
+└── Makefile                     verify-host、record-transcripts
 ```
 
 ---
