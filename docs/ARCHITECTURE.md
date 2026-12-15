@@ -1,12 +1,12 @@
 # Alca-bots 系統架構總覽
 
-> 版本：v0.2（2026-12-15）　狀態：規劃完成，待 M0 驗證
+> 版本：v0.3（2026-12-15）　狀態：規劃完成，待 M0 驗證
 > 這份是**總覽**：系統怎麼切、伺服器怎麼分層、模組之間怎麼互動、有哪些共通機制。
 > 每個模組的細節在 [`modules/`](./modules/)，模組之間的介面在 [`contracts/`](./contracts/)，各可部署單位在 [`systems/`](./systems/)。閱讀順序見 [docs/README.md](./README.md)。
 
 ---
 
-> 本文件描繪完整平台。M1／M1P 的實作範圍與可靠性契約見 [STAGES](./STAGES.md) 和 [LEAN-PILOT](./LEAN-PILOT.md)，不以本頁的程序數、整合清單或自動安裝作為試點需求。
+> 本文件描繪完整平台。各階段實作哪些模組見 [STAGES](./STAGES.md)；M1 起就是多人架構，模組第一次出現就照本頁與模組文件的最終設計做，之後只新增（[一次做好](./STAGES.md#一次做好不是一次做完)）。M1 的多人部分與可靠性契約見 [DELIVERY](./DELIVERY.md)。
 
 ## 1. 系統一覽
 
@@ -30,8 +30,8 @@ Alca-bots 由 6 個系統組成，每個系統可以獨立建置、測試、發�
  │ 手機 PWA = Web UI     │◄──HTTPS/WSS──┘     │  基礎層  store │ bus │ audit │ vault │ host    │
  │                       │◄── Web Push       │             │            │           │          │
  └──────────────────────┘                   │             ▼            ▼           ▼          │
- ┌──────────────────────┐                   │       引擎程序       alca-helper   alca-sessiond  │
- │ Server App（選單列）   │◄─ control socket ─│     claude / codex     (root)    ├ ego lite 實例 │
+ ┌──────────────────────┐                   │     成員 worker      alca-helper   alca-sessiond  │
+ │ Server App（選單列）   │◄─ control socket ─│    → claude / codex    (root)    ├ ego lite 實例 │
  └──────────────────────┘                   │   以成員系統帳號執行              └ Apple container│
                                             └──────────────────────────────────────────────┘
         外部：Anthropic / OpenAI / OpenRouter API、Composio、Tailscale 協調伺服器、Web Push 服務
@@ -174,7 +174,7 @@ L1       store   bus   audit   vault   host
 
 **orchestrator 只做排程與串接**：它擁有執行、任務、鏈的狀態，負責排隊、併發、啟動與續跑、迴圈防護的計數。「誰該回應」「能不能分派」「誰看得到什麼」「上限是多少」這類規則放在擁有資料的模組，orchestrator 呼叫它們的用例。哪些事歸誰，見 [orchestrator 的職責邊界](./modules/orchestrator.md#職責邊界)。
 
-**狀態以資料表為準，事件用來喚醒**：事件是行程內且可能漏收的。會建立或續跑工作的流程要有讀取擁有者狀態的補查機制與穩定去重鍵；事件不是工作進度的唯一來源。試點的訊息、回覆和重啟見 [LEAN-PILOT](./LEAN-PILOT.md#2-每個-run-讀哪份輸入)；[跨人交付](./LEAN-PILOT.md#3-雙人試點人請人批人下載) 全在 Sharing 自己的交易裡（不跨模組），audit 之後按收據 ID 追上。
+**狀態以資料表為準，事件用來喚醒**：事件是行程內且可能漏收的。會建立或續跑工作的流程要有讀取擁有者狀態的補查機制與穩定去重鍵；事件不是工作進度的唯一來源。訊息、回覆和重啟見 [DELIVERY](./DELIVERY.md#3-每個-run-讀哪份輸入)；[跨人交付](./DELIVERY.md#4-成員之間人請人批人下載) 的決定與收據在 Sharing 自己的交易裡（不跨模組），檔案複本由 files 冪等放置，audit 按收據 ID 追上。
 
 **事件清單由機器檢查**：事件越多，誰聽誰越容易看不出來，所以事件和匯入一樣有唯一來源與自動檢查。
 - [contracts/events.md](./contracts/events.md) 是唯一來源：每個事件的名稱、唯一的發出模組、欄位、訂閱模組。
@@ -209,7 +209,7 @@ L1       store   bus   audit   vault   host
                     任何狀態 ─► cancelled（使用者取消） / interrupted（伺服器重啟，可一鍵續跑）
 ```
 
-- **引擎程序用到才開**：回合結束後保留 120 秒接收追加輸入，之後回收；下次用引擎自己的 session 續接。
+- **引擎程序用到才開**：回合結束後保留 120 秒接收追加輸入，之後回收；下次用引擎自己的 session 續接。開引擎的成員 worker 也一樣，有工作才由 alca-helper 以成員帳號啟動，閒置 120 秒退出。
 - **需要等待的事走非同步**：工具呼叫立刻回覆「已送出 #id」，執行轉為 parked；結果到達時由 orchestrator 開新回合並帶入結果。核准會先在程序內等 3 分鐘，人回得快時體驗更順。
 - 細節見 [modules/orchestrator.md](./modules/orchestrator.md)。
 
@@ -304,7 +304,8 @@ L1       store   bus   audit   vault   host
 | `alcad` | `_alca` | 是 | ≤ 60MB |
 | `alca-helper` | root | 是 | ≤ 10MB |
 | `alca-sessiond` | 主控台帳號 | 是 | ≤ 30MB |
-| 引擎程序（claude / codex） | `alca-<name>` | 用到才開 | 依引擎 |
+| 成員 worker（`alcad worker`） | `alca-<name>` | 用到才由 alca-helper 啟動，閒置 120 秒退出 | ≤ 20MB |
+| 引擎程序（claude / codex） | `alca-<name>`（由該成員的 worker 啟動） | 用到才開 | 依引擎 |
 | ego lite 實例 | 主控台帳號 | 用到才開，同時最多 3 個 | 依 ego lite |
 | 沙盒容器 | 輕量 VM | 用到才開 | 每個上限 2GB |
 

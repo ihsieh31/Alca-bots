@@ -68,7 +68,7 @@ audit_log(id, ts, actor_kind[user|bot|system], actor_user_id, actor_bot_id, acti
 ```
 
 **運作方式**
-- 交易不跨模組，所以 M1P 的跨人交付不在同一交易呼叫 audit：Sharing 在自己的交易裡寫交付與自己的收據表。M3 啟用 audit 後，以收據 ID 冪等匯入雜湊鏈；匯入漏掉時從 Sharing 補查，Sharing 的收據仍是交付當下的原始證據。
+- M1 就有 audit。交易不跨模組，所以各模組在自己的交易裡寫收據表（例如 Sharing 的交付與下載收據、Identity 的建帳號與停用），audit 以收據 ID 冪等匯入雜湊鏈；匯入漏掉時從來源模組補查，來源模組的收據仍是當下的原始證據。之後新增的跨人行為照同一機制加收據種類，不改 audit。M1 只提供 `Append`、`ListByTarget` 與 `Verify`；管理員的 `ListAll` 與查詢頁在 M3 加。
 - `hash = SHA-256(prev_hash || 本列內容的正規化 JSON)`。`Verify` 從頭重算，可偵測任何竄改。
 - 寫入走 store 的單一寫入協程，保證順序。
 - 每次寫入發出 `audit.appended`，gateway 推給 `target_user_id` 的裝置，讓被查者即時看到。
@@ -114,13 +114,16 @@ Rotate(ctx) error                     // 更換主金鑰並重新加密
 
 ```go
 type Accounts interface {               // 實作：透過 alca-helper
-    CreateUser(ctx, name string) (UnixUser, error)
+    CreateUser(ctx, name string) (UnixUser, error)   // 冪等
+    DisableUser(ctx, name string) error
     DeleteUser(ctx, name string) error
     SetACL(ctx, path string, acl ACL) error
+    EnsureWorker(ctx, name string) error
+    StopWorker(ctx, name string) error
 }
 
-type Spawner interface {                // 試點：已用成員 uid 啟動的 worker；後期可接 alca-helper
-    Spawn(ctx, SpawnSpec) (Process, error)   // 以指定帳號啟動，取回 stdio
+type Spawner interface {                // 實作：alca-helper 的 worker.ensure + 該成員 worker 的 attempt
+    Spawn(ctx, SpawnSpec) (Process, error)   // 以指定成員帳號啟動，取回事件流與取消
 }
 
 type FS interface {                     // 實作：直接系統呼叫
@@ -146,8 +149,8 @@ type Platform interface {
 ```
 
 **運作方式**
-- 試點（M1／M1P）沒有 alca-helper：`Spawner` 由該成員的 `alcad worker` 實作，worker 本身已由 launchd 以成員帳號啟動，`_alca` 不切換身分。帳號由管理者手動建立，步驟與檢查見 [server.md](../systems/server.md#兩位成員的-worker-怎麼以不同-os-帳號啟動)。
-- M3 起，`Accounts`、`Spawner` 經由 unix socket 呼叫 alca-helper，格式見 [contracts/rpc.md](../contracts/rpc.md#alca-helper)。
+- 從 M1 起，`Accounts` 經由 unix socket 呼叫 alca-helper（唯一的 root 程序），格式見 [contracts/rpc.md](../contracts/rpc.md#alca-helper)。helper 建帳號、設 ACL，並按需啟動、停止各成員的 `alcad worker`；`_alca` 自己從不切換身分。
+- `Spawner` 先請 helper `worker.ensure` 讓該成員的 worker 在線，再經 worker socket 送出 attempt；引擎、登入指令與 git 都由 worker 以成員 uid 執行，helper 不代開引擎。部署與檢查見 [server.md](../systems/server.md#成員帳號與-worker)。
 - `Session` 經由 unix socket 呼叫 alca-sessiond，格式見 [contracts/rpc.md](../contracts/rpc.md#alca-sessiond)。
 - 每個介面都有記憶體內的假實作（`hosttest`），讓領域模組的測試不需要真的建帳號或開容器。
 

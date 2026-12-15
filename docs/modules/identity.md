@@ -3,16 +3,22 @@
 > 層：L2 ｜ 層次：1 ｜ 套件：`server/internal/domain/identity`
 > 匯入：L1（store、audit、vault、host） ｜ 被誰使用：幾乎所有模組與全部邊界層
 
-## 手機裝置（M1／M1P）
+## M1 就做的部分
 
-管理者在主機為已設的使用者發一次性開通碼，Identity 在同一交易兌換碼並建立裝置 session；保留服務端驗證值與撤銷、到期狀態。Gateway 在私有 HTTPS 設定同源 cookie，REST 及串流依最新的 session 狀態驗證，再交給各領域處理資源授權。撤銷後串流也關閉。瀏覽器的具體契約見 [Client API](../contracts/client-api.md#手機-web-契約m1m1p)。M1P 沿原路新增第二個身份並對應第二個 OS 帳號。
+- **擁有者**：主機管理者以 `alcad` 的 control socket 呼叫 `bootstrap.create_owner` 建立第一位使用者（role=owner），只能成功一次。
+- **成員**：擁有者或管理員在手機 Web 的「成員」頁呼叫 `CreateUser`，再發開通碼（`/admin/users`、`/admin/users/{id}/invite`）。角色、停用與裝置撤銷也在 M1 就有。
+- **建立帳號的順序**：`CreateUser` 先寫 `state=provisioning` 的使用者列並提交，再呼叫 `host.Accounts.CreateUser`（alca-helper 的 `user.create`，冪等），成功後記下 `unix_uid` 並改成 `active`，發 `user.created`。中途停機時，重啟補查 `provisioning` 的列並重做同一步。`DisableUser` 先標 `disabled`、撤銷所有裝置 session 與 run token，再請 helper 停止並停用該成員的 worker 與帳號，發 `user.disabled`。
+- **裝置 session**：一次性開通碼在同一交易兌換並建立裝置 session；保留服務端驗證值與撤銷、到期狀態。Gateway 在私有 HTTPS 設定同源 cookie，REST 及串流依最新的 session 狀態驗證，再交給各領域處理資源授權。撤銷後串流也關閉。瀏覽器的具體契約見 [Client API](../contracts/client-api.md#m1-的手機-web-契約)。
+- **worker 對應**：coordinator 收到 worker 連線時，以 socket 對端 uid 對照 `users.unix_uid`，只接受 `active` 使用者的 worker。
+- M1 還沒有的：Mac 配對、tsnet 節點綁定、run token（M2，跟 mcp 一起）。這些都只是新增資料列與用例，不改上面的表與流程。
 
 ## 職責
 管理「誰」：使用者、角色、裝置、配對；並把每個呼叫者（人、bot、本機服務）辨識成帶有能力集合的 `Principal`。
 
 ## 擁有的資料
 ```
-users(id, name, display_name, role[owner|admin|member], unix_user, created_at, disabled_at)
+users(id, name, display_name, role[owner|admin|member], unix_user, unix_uid,
+      state[provisioning|active|disabled], created_at, disabled_at)
 devices(id, user_id, name, kind[mac|pwa], token_hash, ts_node_id, created_at, last_seen_at, revoked_at)
 pair_codes(code_hash, user_id, purpose[invite|add_device], created_by, expires_at, attempts, used_at)
 run_tokens(token_hash, run_id, user_id, bot_id, mode[normal|guest|admin_query], caps_json, expires_at, revoked_at)
@@ -21,7 +27,7 @@ run_tokens(token_hash, run_id, user_id, bot_id, mode[normal|guest|admin_query], 
 ## 提供的操作
 ```go
 // 使用者
-CreateUser(ctx, by Principal, spec UserSpec) (User, error)     // 同時透過 host.Accounts 建立 alca-<name>
+CreateUser(ctx, by Principal, spec UserSpec) (User, error)     // 先記 provisioning，再透過 host.Accounts 建立 alca-<name>
 SetRole(ctx, by Principal, userID, role) error
 DisableUser(ctx, by Principal, userID) error
 GetUser / ListUsers / UserByUnixUID

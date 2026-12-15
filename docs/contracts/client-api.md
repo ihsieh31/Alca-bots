@@ -1,7 +1,7 @@
 # 契約：Client API（Web UI ↔ gateway）
 
 基底：`https://alca.<tailnet>.ts.net/api/v1`
-驗證：試點手機網頁只用同源裝置 session cookie（見下節），不用 Bearer：瀏覽器原生的 `WebSocket` 不能自訂 `Authorization` header，而 cookie 對 `fetch` 與日後的 WebSocket 都有效。後續原生或其他客戶端可使用 `Authorization: Bearer <裝置 token>`。
+驗證：M1 的手機網頁只用同源裝置 session cookie（見下節），不用 Bearer：瀏覽器原生的 `WebSocket` 不能自訂 `Authorization` header，而 cookie 對 `fetch` 與日後的 WebSocket 都有效。後續原生或其他客戶端可使用 `Authorization: Bearer <裝置 token>`。
 格式：JSON；時間是 RFC 3339；ID 是有前綴的字串（`usr_`、`bot_`、`room_`、`msg_`、`run_`、`task_`、`apr_`、`req_`、`grt_`、`dev_`）。
 
 ## 錯誤格式
@@ -9,22 +9,26 @@
 { "error": { "code": "budget_exceeded", "message_key": "errors.budget_exceeded", "detail": {} } }
 ```
 
-## 手機 Web 契約（M1／M1P）
+## M1 的手機 Web 契約
 
-- **開通**：管理者在 Mac 本機為既有使用者發一次性、限時的裝置碼；手機在私有 HTTPS 頁以 `POST /pair` 的 JSON body 送碼。Identity 兌換後只把不透明 session ID 放進 host-only、`Secure`、`HttpOnly`、`SameSite=Strict` 的 cookie；伺服器端關聯裝置 ID 與使用者、到期與撤銷時間。再次輸入同碼無法再建立裝置；丟失裝置由管理者本機撤銷，也可用有效 session 移除自己的裝置。
-- **授權**：每次請求從 session 得到 principal，再按房間、run 或交付的擁有者授權。寫入動作驗證同源 `Origin`；API 與串流都檢查裝置撤銷。Tailnet 限制可連入網路的裝置，應用身份由 Identity 決定。
+- **開通**：第一位擁有者由主機管理者經 control socket 的 `bootstrap.create_owner` 建立並取得一次性碼；之後的成員由擁有者或管理員在「成員」頁建立（`POST /admin/users`），再發一次性、限時的開通碼（`POST /admin/users/{id}/invite`）。手機在私有 HTTPS 頁以 `POST /pair` 的 JSON body 送碼。Identity 兌換後只把不透明 session ID 放進 host-only、`Secure`、`HttpOnly`、`SameSite=Strict` 的 cookie；伺服器端關聯裝置 ID 與使用者、到期與撤銷時間。再次輸入同碼無法再建立裝置；丟失裝置由擁有者或管理員撤銷，也可用有效 session 移除自己的裝置。
+- **授權**：每次請求從 session 得到 principal，再按房間、run 或交付的擁有者授權。M1 的擁有者與管理員角色只多了管理成員的權限，讀不到別人的房間、run 或檔案（沿用不存在的回應）；有稽核的管理員查詢在 M4 加。寫入動作驗證同源 `Origin`；API 與串流都檢查裝置撤銷。Tailnet 限制可連入網路的裝置，應用身份由 Identity 決定。
 - **回應與重試**：有狀態的操作先提交再回應。撤銷、逾期登入回 `401`；不同內容重用請求鍵回 `409`。無權讀某筆私人資源時沿用不存在的回應。以下路由都相對於 `/api/v1`。
 
-| 路由 | 試點的請求與回應 |
+| 路由 | M1 的請求與回應 |
 |---|---|
 | `GET /me`、`GET /rooms` | 顯示當前身分和所屬房間。 |
 | `GET /rooms/{id}/messages`、`GET /runs?room_id=…` | 返回可見訊息的固定 ID/seq、run 的狀態／目前嘗試及已提交的最終訊息 ID。可用最近一頁與活動 run，舊資料另讀。 |
 | `POST /rooms/{id}/messages` | `{client_id, text, workspace_version?}`；未指定時採當下房間登記的版本，並和訊息一起保存。提交後回 `{id, seq}`，重送同內容回同一筆。前端保留該 ID 直到確定送達；最終回覆以訊息 ID 合併。 |
 | `POST /runs/{id}/cancel`、`POST /runs/{id}/resume` | 取消回傳目前狀態，worker 收完程序後顯示已停止。續跑帶 `client_id` 與 `expected_attempt_id`，重試同意圖回同一嘗試；如需改用原快照開新回合，先請人確認。 |
 | `GET /stream` | 第一版即時通道：前端用同源 `fetch` 讀這條串流（不是 WebSocket），以 cookie 認證；`Content-Type: application/x-ndjson`，停用快取。逐行 JSON：`ready`、`refresh`（資源類別）、`run.delta`（run、attempt、片段序號、文字）及心跳。先完成訂閱才送 `ready`；失效時關閉串流。 |
-| `GET /access-requests`、`POST /access-requests`（M1P） | 只列與目前身份相關的請求。建立帶 `client_id`、對象、用途及可選的來源 run ID。來源 run 只在請求者的畫面用來返回工作。 |
-| `POST /access-requests/{id}/decide`、`POST /access-requests/{id}/cancel`（M1P） | 本人作決定，核准用 multipart 帶固定決定鍵與自己確認的檔案；請求者可撤回待決項。回應原本或新提交的終態，內容不同的核准重送回衝突。 |
-| `GET /deliveries/{id}`（M1P） | Sharing 重新驗證 session 對應的請求者與交付 ID，追加授權下載收據再回檔。以附件下載回應、停用共用快取，不揭露主機路徑。 |
+| `GET /access-requests`、`POST /access-requests` | 只列與目前身份相關的請求。建立帶 `client_id`、對象、用途及可選的來源 run ID。來源 run 只在請求者的畫面用來返回工作。 |
+| `POST /access-requests/{id}/decide`、`POST /access-requests/{id}/cancel` | 本人作決定，核准帶固定決定鍵與從自己檔案選定的路徑（要給的檔不在主機上時，先用 `PUT /files` 放進自己的檔案）；請求者可撤回待決項。回應原本或新提交的終態，內容不同的核准重送回衝突。 |
+| `GET /deliveries/{id}` | Sharing 重新驗證 session 對應的請求者與交付 ID，追加授權下載收據，再由 files 讀檔並比對雜湊後回檔。以附件下載回應、停用共用快取，不揭露主機路徑。 |
+| `GET /devices`、`DELETE /devices/{id}` | 列出、撤銷自己的裝置。 |
+| `POST /credentials/login`、`POST /credentials/login/{session}/complete` | 訂閱登入：由該成員的 worker 執行登入指令，回授權網址；貼回代碼後完成並存入 vault。 |
+| `GET /admin/users`、`POST /admin/users`、`PATCH /admin/users/{id}`、`POST /admin/users/{id}/invite` | 擁有者或管理員管理成員：建立（helper 佈建 OS 帳號）、改角色、停用、發開通碼。建立帶 `client_id` 去重。 |
+| `GET /files`、`PUT /files` | 列出、上傳自己的檔案（交付選檔用）。 |
 
 **重連**：串流斷線就重新 `fetch` 一次 `/stream`（指數退避），先收 `ready` 再讀訊息、run 及適用的收件匣。快照請求飛行中收到 `refresh` 就再讀一次，維持單一進行中的刷新以避免舊回應蓋掉新狀態。喚醒或串流片段丟失時，頁面回前景和定期刷新照樣讀到最終狀態；缺片段就停止拼接該段臨時預覽，以持久的最終訊息取代。登出與撤銷後清掉客戶端的舊資料。
 
@@ -78,7 +82,7 @@
 
 ## 完整平台：即時串流（`GET /stream`，WebSocket）
 
-試點不實作本節。啟用事件重播後可協商 WebSocket；瀏覽器沿用有效的同源 session cookie，升級時檢查 `Origin`，後續持續檢查撤銷。REST 與第一版 HTTP 串流可各自保持相容。
+M1 不實作本節，M5 加入。啟用事件重播後可協商 WebSocket；瀏覽器沿用有效的同源 session cookie，升級時檢查 `Origin`，後續持續檢查撤銷。REST 與第一版 HTTP 串流可各自保持相容。
 
 **客戶端 → 伺服器**
 | 訊息 | 說明 |

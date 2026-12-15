@@ -19,12 +19,12 @@
 | 第一次需要 | 驗證 |
 |---|---|
 | M0 → M1 | 只做 [STAGES 的 M0 必要檢查](./STAGES.md#m0-必要檢查)：S3 或 S4 擇一的唯讀回合、取消、續接，加上 S5 的診斷頁經 Tailscale Serve 讓真手機讀到結果。其他 H 不是 M0 門檻。 |
-| M1P | 用相同的 launchd worker 方式加入第二個真帳號；用合成檔及不同登入驗證 OS／應用層隔離、核准交付與回到原工作（[P1–P3](./TESTING.md#試點必測案例)）。這是產品流程驗收，沿用 M1 的選定引擎。 |
+| M1 | 沿用 M0 的選定引擎做成產品 adapter；alca-helper 佈建至少兩個真成員帳號、按需啟動各自的 worker，用合成檔及不同登入驗證 OS／應用層隔離、核准交付與回到原工作（[H1–H3、P1–P3](./TESTING.md#m1-必測案例)）。這是產品流程驗收，不是新的 spike。 |
 | M2 | S7 先量實際啟用的引擎、工具按需載入及固定 token。第二引擎做成產品 adapter 時，補驗自己的 S3 或 S4 與相關 S7 案例。 |
 | M4 | S5 的真機 Web Push。Tailscale Serve 足夠時就沿用；在準備切換內嵌 tsnet 時重驗私網及 HTTPS。 |
 | M5 | S1 瀏覽器、S2 沙盒、S6 Composio。先驗所依賴的假設再接入。 |
 
-細節見 [LEAN-PILOT](./LEAN-PILOT.md) 與 [執行計畫](./superpowers/plans/2026-12-15-m0-spikes.md#先跑哪幾段)。報告依實際結果填 PASS、FAIL 或未跑及原因；候選引擎和延後的驗證都可看到進度。
+細節見 [DELIVERY](./DELIVERY.md) 與 [執行計畫](./superpowers/plans/2026-12-15-m0-spikes.md#先跑哪幾段)。報告依實際結果填 PASS、FAIL 或未跑及原因；候選引擎和延後的驗證都可看到進度。
 
 ## 延後驗證
 API key 路線在有成員使用 API key 時再驗證（[D17](./DECISIONS.md)）：

@@ -4,25 +4,27 @@
 
 ## 成員 worker
 
-試點以 launchd 將同一個 `alcad worker` 執行在該成員的 uid 下（設定步驟見 [server.md](../systems/server.md#兩位成員的-worker-怎麼以不同-os-帳號啟動)）。`bundle` 寫進該次嘗試自己的私有目錄，不寫回共用工作區。每位成員的 socket 由主機配置且限制連線者；Coordinator 驗證 worker UID，worker 驗證對端是 `_alca`。RPC 只傳選定 adapter 可以辨識的參照；worker 依自己配置解析工作區，不由其他使用者或模型決定 OS 身分或啟動參數。
+每位成員一個 `alcad worker`，執行在該成員的 uid 下；有工作或登入時才由 alca-helper 的 `worker.ensure` 啟動，閒置 120 秒自行退出（部署見 [server.md](../systems/server.md#成員帳號與-worker)）。引擎、訂閱登入指令與 git 都由 worker 執行，helper 不代開。`bundle` 寫進該次嘗試自己的私有目錄，不寫回共用工作區。每位成員的 socket 目錄由 helper 建立且限制連線者；Coordinator 以 Identity 記的 `unix_uid` 驗證 worker，worker 驗證對端是 `_alca`。RPC 只傳選定 adapter 可以辨識的參照；worker 依自己配置解析工作區，不由其他使用者或模型決定 OS 身分或啟動參數。
 
 | method | params | result / 行為 |
 |---|---|---|
 | `worker.status` | — | 啟動版本、成員識別、活動 attempt；在允許啟動新嘗試前用於釐清程序狀態。 |
 | `worker.start` | run_id、attempt_id、input_snapshot_id、workspace_version、bundle、resume_ref? | worker 驗證參照後啟動已設定的引擎，同一已接受的 attempt 重送返回原狀態；標準事件沿同連線回傳。 |
 | `worker.cancel` | run_id、attempt_id | 通知引擎並收回程序組，回報「終止中／已停止」；連線失效也收回所屬嘗試。 |
+| `worker.login` | engine、login_id | 在虛擬終端以成員帳號執行該引擎的訂閱登入指令，沿連線回傳授權網址並接收使用者貼回的代碼；結果由 credentials 存入 vault 或成員自己的設定目錄。同一 login_id 重送返回原狀態。 |
 
 ## alca-helper
 
-socket：`/var/run/alca/helper.sock`（root 擁有，只允許 `_alca` 連線，以 `getpeereid` 檢查）
+socket：`/var/run/alca/helper.sock`（root 擁有，只允許 `_alca` 連線，以 `getpeereid` 檢查）。M1 起就有。helper 不以別的帳號代開任意程序；以成員身分執行的都是該成員的 worker。後面階段只加新 method（例如 M4 的 `_alca_guest`），不改既有 method 的參數與語意。
 
 | method | params | result | 說明 |
 |---|---|---|---|
-| `user.create` | name | uid, home | 建立 `alca-<name>`（隱藏、不可登入、群組 alca-users），建立家目錄 0700 與 `_alca` 的 ACL |
+| `user.create` | name | uid, home | 冪等。建立 `alca-<name>`（隱藏、不可登入、群組 alca-users）、家目錄 0700 與 `_alca` 的 ACL、worker socket 目錄（`alca-<name>:_alca` 0750），寫入並載入該成員的 worker 服務設定（不自動啟動、不常駐）。已存在且設定一致時回原 uid |
+| `user.disable` | name | — | 停止 worker、停用帳號登入與 worker 服務；家目錄保留 |
 | `user.delete` | name, archive_to | — | 封存家目錄後刪除帳號 |
 | `acl.set` | path, entries | — | 只接受 `ALCA_DATA` 下的路徑 |
-| `spawn` | user, exe, args, env, cwd, rlimits | pid；stdio 以 SCM_RIGHTS 傳回 | `exe` 限白名單：`claude`、`codex`（含登入子指令）、`git`（建立 worktree 用） |
-| `signal` | pid, sig | — | 只能對 helper 啟動過的程序 |
+| `worker.ensure` | name | pid | 讓該成員的 `alcad worker` 在線（macOS `launchctl kickstart`、Linux `systemctl start`）；已在跑直接回成功 |
+| `worker.stop` | name | — | 停止該成員的 worker；用於停用與升級 |
 | `ping` | — | version | |
 
 ## alca-sessiond

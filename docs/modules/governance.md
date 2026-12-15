@@ -6,6 +6,8 @@
 ## 職責
 團隊與個人的政策（能用哪些憑證來源與模型、功能開關、併發與配額）、預算、用量紀錄與報表。管理員在這裡控管每個人。
 
+M1 就有政策的資料形狀（團隊層與個人層、`Effective` 合併）與其中的 `allowed_sources`、`max_concurrent_runs`、`run_limits`，以及 `RecordUsage`。預算、價格表與報表在 M3 加，是新資料表與新用例，不改 M1 的政策表與 `Effective` 的語意。
+
 ## 擁有的資料
 ```
 policies(scope[org|user], user_id, json, updated_by, updated_at)

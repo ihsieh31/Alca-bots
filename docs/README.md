@@ -12,7 +12,7 @@
 6. [DECISIONS.md](./DECISIONS.md)：重要決定與理由。
 7. [STAGES.md](./STAGES.md)：目前階段，以及每個階段實作哪些模組。
 8. [TESTING.md](./TESTING.md)：三種測試、哪些整合一定接真程式、主機驗證的報告。
-9. [LEAN-PILOT.md](./LEAN-PILOT.md)：單人手機派工、重啟後不漏工作、雙人一次性取檔的交付計畫。
+9. [DELIVERY.md](./DELIVERY.md)：交付計畫：M1 就放進去的多人部分、重啟後不漏工作、成員之間的一次性取檔。
 
 ## 文件與程式的對應
 | 文件 | 程式 |

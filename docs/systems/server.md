@@ -2,35 +2,38 @@
 
 > 程式碼：`server/`（Go module）　產出：`alcad`、`alca-helper`、`alca-sessiond`、`ego-browser`（shim）
 
-## 試點部署（M1／M1P）
+## M1 的部署
 
-1. 管理者建立 `_alca` 服務帳號和一個成員專用帳號，準備該成員私有 HOME、引擎登入與版本固定的唯讀工作區／匯入包。M1P 為第二個成員再做一次，應用使用者由主機設定對應到唯一 uid 和工作區。只有 `_alca` 持有應用 SQLite 及登入資料；成員憑證由各成員帳號保存。
-2. 用管理者設定的 LaunchDaemon 啟動 `alcad`（`_alca`）與每位成員一個 `alcad worker`（launchd 的 `UserName` 對應該成員，不需桌面登入）。launchd 管理各 worker 的本機 Unix socket，只有 coordinator 能連；雙向核對 peer uid 與預先設定的對應。Coordinator 透過 [worker 契約](../contracts/rpc.md#成員-worker) 派發工作，由已在正確 uid 下的 worker 開引擎。
-3. 引擎工作以版本固定的 adapter、工作區參照、run／attempt ID 啟動。worker 限定自己帳號的 workspace、設定與必要工具；指令檔放私有暫存，派發連線及服務檔案由 coordinator 和 worker 各自持有。斷線時 worker 收回所屬引擎程序組；worker 留下可校驗的嘗試及程序識別，重啟可確認舊程序退出或完成清理。新 coordinator 先向對應 worker 對帳，再接受該 run 的續跑。
-4. Tailscale Serve 以真 tailnet HTTPS 將手機請求轉到 `alcad` 的 loopback listener；真正的應用身份與房間／交付權限由 Identity 與領域模組檢查。登入使用管理者發給使用者的一次性裝置碼。macOS 真機檢查確認 launchd 帳號、每位成員的可見資料及重啟後的狀態。
+M1 就用最終的帳號模型：`alcad` 以 `_alca` 執行；`alca-helper` 是唯一的 root 程序，負責建帳號、設 ACL、啟動與停止成員 worker；引擎由各成員自己的 worker 以成員 uid 開。之後的階段只加新的 helper 操作與新的部署元件，不改這套邊界。
 
-### 兩位成員的 worker 怎麼以不同 OS 帳號啟動
+1. 安裝程式建立 `_alca` 服務帳號，用 LaunchDaemon 啟動 `alcad`（`_alca`，KeepAlive）與 `alca-helper`（root）。只有 `_alca` 持有應用 SQLite、vault 與 audit；成員的引擎登入資料由各成員帳號或 vault 保存。
+2. 主機管理者在終端機以 `alcad` 的 control socket 建立擁有者（`bootstrap.create_owner`），取得擁有者的一次性開通碼。
+3. Tailscale Serve 以真 tailnet HTTPS 將手機請求轉到 `alcad` 的 loopback listener；應用身份與房間、交付權限由 Identity 與領域模組檢查。
+4. 擁有者或管理員在手機 Web 的「成員」頁新增成員並發開通碼。Identity 透過 helper 佈建該成員的 OS 帳號、家目錄與 worker 設定（下節），不需要主機管理者手動建帳號。
+5. 成員開通後在手機完成引擎的訂閱登入；登入指令由該成員的 worker 執行。
 
-`alcad` 以 `_alca` 執行，不是 root，也不 `sudo`，所以它自己無法用別的帳號開程序。試點把「用哪個帳號跑」交給 launchd：每位成員一個 LaunchDaemon，launchd 以該成員帳號啟動 `alcad worker`，引擎由這個 worker 開，自然就是該成員的 uid。M3 才改由 alca-helper 自動佈建。管理者對每位成員（M1 一人、M1P 再做一次）做一次：
+### 成員帳號與 worker
 
-1. **建帳號。** 建立標準（非管理者）帳號 `alca-<name>`，加入群組 `alca-users`，隱藏、不給登入 shell，家目錄 `ALCA_DATA/homes/<name>`（0700）。例：`sudo sysadminctl -addUser alca-a -home "/Users/Shared/AlcaData/homes/a" -shell /usr/bin/false`，再 `sudo dscl . create /Users/alca-a IsHidden 1`。實際旗標以 M1 真機結果寫回本節。
-2. **準備 socket 目錄。** `sudo install -d -o alca-a -g _alca -m 0750 "/Users/Shared/AlcaData/run/workers/a"`。worker 啟動時在這裡建 `worker.sock`（0660）；macOS 新檔沿用目錄的群組，所以只有 `alca-a` 與 `_alca` 連得到，其他成員連目錄都進不去。
-3. **登入引擎。** 以該帳號完成供應商登入，例如 `sudo -u alca-a -H claude setup-token`；憑證留在該帳號的家目錄。
-4. **寫 LaunchDaemon。** `/Library/LaunchDaemons/dev.alca.worker.a.plist`：`UserName` 設 `alca-a`、`ProgramArguments` 為 `/Library/Application Support/Alca/bin/alcad worker --member a --socket /Users/Shared/AlcaData/run/workers/a/worker.sock`、`RunAtLoad` 與 `KeepAlive` 為 true。`sudo launchctl bootstrap system /Library/LaunchDaemons/dev.alca.worker.a.plist` 載入。
-5. **登記對應。** 在 `alca.toml` 的 `[[members]]` 寫應用使用者 ID、OS 帳號名、uid 與 socket 路徑。
+`alcad` 不是 root，也不 `sudo`，所以它自己無法用別的帳號開程序。這件事交給 `alca-helper`，helper 只接受 `_alca` 的連線，只做 [RPC 契約](../contracts/rpc.md#alca-helper) 列出的操作。
 
-**執行時的檢查。** coordinator 啟動時依 `alca.toml` 逐一連到每個 worker，用 `getpeereid` 取得對端 uid，必須等於登記的 uid；worker 也檢查對端是 `_alca`。任何一位不符或連不上，就把該成員標成不可用，派給他的工作回 `worker_unavailable`，絕不改用別的帳號或 coordinator 自己啟動引擎。
+**建帳號（`user.create`，冪等）。** 建立標準（非管理者）帳號 `alca-<name>`，加入群組 `alca-users`，隱藏、不給登入 shell；家目錄 `ALCA_DATA/homes/<name>`（0700），給 `_alca` 讀寫 ACL；建 worker socket 目錄 `ALCA_DATA/run/workers/<name>`（`alca-<name>:_alca`，0750）；寫入該成員的 LaunchDaemon `dev.alca.worker.<name>`（`UserName` 為 `alca-<name>`，`RunAtLoad` 與 `KeepAlive` 都是 false），只載入不啟動。Linux 用 `alca-worker@<name>.service`（`User=alca-<name>`）。實際旗標以 M1 真機結果寫回本節。
 
-**真機要看到的證據**（[P2、P3](../TESTING.md#試點必測案例)）：`sudo launchctl print system/dev.alca.worker.a` 顯示 `username = alca-a`；引擎執行中 `ps -o user= -p <pid>` 是該成員帳號；`sudo -u alca-b cat` A 的家目錄或 socket 都失敗；停掉 B 的 worker 後，B 的工作回 `worker_unavailable`。
+**按需啟動（`worker.ensure`／`worker.stop`）。** 有工作或登入時，`alcad` 請 helper `worker.ensure`，helper 用 `launchctl kickstart` 啟動該成員的 worker；已在跑就直接回成功。worker 閒置 120 秒自行退出，所以沒有工作時常駐的成員程序是 0。`worker.stop` 用於停用成員與升級。
 
-自動帳號與 ACL 佈建可在 M3 接 alca-helper；若改用其啟動能力，保留同一個 host／engine 介面及上述實機邊界。以下是加入後續能力的完整部署。
+**執行時的檢查。** worker 在自己的 socket 目錄建 `worker.sock`（0660）；macOS 新檔沿用目錄的群組，所以只有該成員與 `_alca` 連得到，其他成員連目錄都進不去。coordinator 用 `getpeereid` 取得對端 uid，必須等於 Identity 記的 `users.unix_uid` 且使用者是 `active`；worker 也檢查對端是 `_alca`。不符或連不上時，該成員的工作回 `worker_unavailable`，絕不改用別的帳號或由 coordinator 自己開引擎。
+
+**停用成員（`user.disable`）。** Identity 先標 `disabled` 並撤銷 session，orchestrator 取消該成員進行中的 run（`user_disabled`），收尾後 helper 停止 worker、停用帳號登入與 LaunchDaemon；家目錄保留，刪除另走 `user.delete`。
+
+**真機要看到的證據**（[H1–H3、P2、P3](../TESTING.md#m1-必測案例)）：新增成員後 `dscl . read /Users/alca-b` 有帳號、家目錄權限 0700 且帶 `_alca` ACL；閒置時 `pgrep -u alca-b alcad` 沒有結果，送出工作後出現、閒置 120 秒後消失；引擎執行中 `ps -o user= -p <pid>` 是該成員帳號；`sudo -u alca-b cat` A 的家目錄或 socket 都失敗；停用 B 後 B 的 run 被取消、worker 停止、B 的手機 session 失效。
+
+以下是所有階段都加入後的完整部署。
 
 ## 組成
 
 | 執行檔 | 角色 | 執行身分 | 啟動方式 | 常駐記憶體目標 |
 |---|---|---|---|---|
 | `alcad` | 主程式：邊界層 + 領域層 + 基礎層 | `_alca` | LaunchDaemon（KeepAlive） | ≤ 60MB |
-| `alca-helper` | 需要 root 的少數操作：建帳號、ACL、以指定帳號啟動程序 | root | LaunchDaemon | ≤ 10MB |
+| `alca-helper` | 需要 root 的少數操作：建帳號、ACL、啟動與停止成員 worker | root | LaunchDaemon | ≤ 10MB |
 | `alca-sessiond` | 需要桌面工作階段的操作：Apple container、ego lite 實例、分頁 screencast | 主控台帳號 | LaunchAgent | ≤ 30MB |
 | `ego-browser`（shim） | 放在成員 PATH 上，把 bots 的瀏覽器呼叫交給 alcad | 呼叫者（`alca-<name>`） | 每次呼叫 | — |
 
@@ -41,8 +44,8 @@
 | 帳號 | 類型 | 用途 |
 |---|---|---|
 | `_alca` | 隱藏服務帳號 | 執行 alcad；透過 ACL 讀寫所有成員家目錄 |
-| `alca-<name>` | 每位成員一個，隱藏、不可登入，群組 `alca-users` | 執行該成員所有 bots 的引擎程序 |
-| `_alca_guest` | 隱藏服務帳號 | 執行訪客問答 |
+| `alca-<name>` | 每位成員一個，隱藏、不可登入，群組 `alca-users`；M1 起由 alca-helper 建立 | 執行該成員的 `alcad worker` 與所有 bots 的引擎程序 |
+| `_alca_guest` | 隱藏服務帳號（M4 由 helper 新增） | 執行訪客問答 |
 | 主控台帳號 | 一般帳號，開機自動登入 | 承載 alca-sessiond、ego lite 實例、Apple container |
 
 ## 主機前置條件
@@ -59,7 +62,7 @@ Server App 逐項檢查並引導完成：
 2. launchd 啟動 `alcad`：
    1. store 開啟資料庫、完整性檢查、遷移；
    2. 基礎層 → 領域層（依層次 1 → 6）→ 邊界層，依序建立並注入；
-   3. 各模組從自己的資料表恢復狀態（orchestrator 標記 interrupted、scheduler 計算下次觸發、sandbox 與 browser 對帳）；
+   3. 各模組從自己的資料表恢復狀態（identity 補做 provisioning 的帳號、orchestrator 標記 interrupted、sharing 補做未公開的交付、scheduler 計算下次觸發、sandbox 與 browser 對帳）；成員 worker 不在這裡啟動，有工作才由 helper 啟動；
    4. gateway 加入 tailnet 並開始監聽。
 3. 主控台帳號登入後，launchd 啟動 `alca-sessiond`；alcad 偵測到後開放沙盒與瀏覽器功能。
 
