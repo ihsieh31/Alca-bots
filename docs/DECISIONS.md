@@ -26,6 +26,8 @@
 | D20 | orchestrator 只做排程與串接：業務規則放在擁有它的模組（誰回應 → messaging、分派資格 → bots、上限數值 → governance、訪客問答與管理員查詢 → sharing、worktree → contextpack），orchestrator 的匯入從 7 個減為 6 個（不再匯入 sharing）。bus 事件以 [contracts/events.md](./contracts/events.md) 為唯一來源：模組只拿到綁定名稱的 bus 用戶端，登記表、程式碼的發佈點、實際訂閱與模組文件都由測試和 archcheck 對照這張表；事件只做通知、不帶命令 | 所有流程都經過 orchestrator，最容易長成什麼都管的中心；事件變多時誰聽誰會看不出來，要像匯入表一樣由機器檢查 | 使用者同意規劃者提議 |
 | D21 | 分階段實作與真機驗證：每個里程碑只實作 [STAGES.md](./STAGES.md) 列出的模組與範圍，後面階段的模組只在被匯入時留 stub（只回傳固定的保守值），由 archcheck 依「目前階段」檢查；階段完成以 GOALS §9 的判準在 Mac mini 上通過 `make verify-host` 為準，換階段由使用者合併。Claude Code、Codex、Apple container、ego lite、tsnet、Web Push 的整合測試一律接真程式在伺服器主機上跑；假程式只能是照真程式錄製檔回放的重播器，只給單元測試用，錄製檔由主機測試定期對真程式重驗（[TESTING.md](./TESTING.md)） | 多個 coding agent 日夜並行時，容易一次把所有模組都寫一點，也容易寫一個會回「成功」的假 CLI 讓測試通過；兩者都讓測試是綠的、真機卻沒驗證過 | 使用者同意規劃者提議 |
 
+| D22（提案） | 先用一個真引擎完成手機派工，再用兩個隔離帳號做一次性取檔；關鍵觸發以 SQLite 狀態補查，bus 只喚醒。見 [LEAN-PILOT](./LEAN-PILOT.md) | 提早驗證使用價值及故障恢復，不把兩套引擎或後期整合當試點門檻 | 待審查 |
+
 ## 新增一筆
 - 小決定：在上表加一列。
 - 影響多個模組或契約的決定：另寫 `docs/adr/NNNN-<主題>.md`（背景、選項、決定、影響），並在上表加一列連過去。
