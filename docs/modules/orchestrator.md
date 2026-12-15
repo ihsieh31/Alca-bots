@@ -136,7 +136,7 @@ ListRuns(ctx, by Principal, filter) ([]Run, error)
 預設最長 30 分鐘、最多 200 次工具呼叫（governance 團隊政策的 `run_limits`）。到達上限時暫停並詢問擁有者要不要繼續。
 
 ### 重啟恢復
-啟動時把 `starting`、`running`、`waiting_approval` 的執行標為 `interrupted`；`parked` 維持原狀，事件到達時照常續跑。
+啟動時從持久資料補查。已提交最終訊息的 run 補標完成；沒有最終訊息的 `starting`、`running`、`waiting_approval` 標成 `interrupted`，不自動重跑。`parked` 檢查它等待的持久狀態，已決定者依去重鍵推進，尚未決定者保持原狀。M1／M1P 的補查、去重及取消窗口以 [LEAN-PILOT](../LEAN-PILOT.md) 為準；後續每新增一種喚醒來源，都需定義相同等級的恢復規則。
 
 ## 擴充點
 - 新的觸發來源：在觸發表加一列，發出對應事件即可。
