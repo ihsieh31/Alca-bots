@@ -6,16 +6,24 @@
 ## 職責
 處理所有「跨人」的事：團隊可見內容、問別人的主 bot（訪客問答）、檔案存取請求、授權、管理員存取。每一次跨人行為都寫入稽核。
 
-## 試點：請求、交付和稽核收據
+## M1 就做的部分：請求、交付和收據
 
-M1P 先做「A 請求 → B 選擇並上傳要提供的檔案 → A 下載並回到自己的工作」。具體使用步驟見 [雙人試點](../LEAN-PILOT.md#3-雙人試點人請人批人下載)。Sharing 擁有 `access_requests`、每次核准的一個 `delivery`（內容、雜湊、顯示檔名、接收者、request_id）與追加式 `access_receipts`。建立請求帶 `client_id`，核准帶決定鍵；同一待決請求的核准、拒絕、逾期與撤回以條件更新競爭，提交後才發通知。核准在 Sharing 自己的交易寫請求狀態、檔案位元組與雜湊、交付 ID 與收據，不呼叫 files 或 audit，所以不違反「交易不跨模組」；重送只找回原投遞。核准後自動叫 bot 續跑不在試點範圍（[理由](../LEAN-PILOT.md#3-雙人試點人請人批人下載)）。
+M1 做「A 請求 → B 從自己的檔案選要給的檔 → A 下載並回到自己的工作」，是一次性授權（`mode=once`）。使用步驟見 [DELIVERY](../DELIVERY.md#4-成員之間人請人批人下載)。
 
-下載用 `delivery_id`，由 Sharing 重新確認是原請求者，先記授權下載收據再回傳附件。來源 run 先在 requester 所屬房間授權，回給對方的請求不附該房間或 run 資料。統一 Audit 功能加入時按收據 ID 補讀去重，既有交付在資料庫提交時就已有稽核證據。以下是增加授權型態、平台檔案庫與 bot 交接後的完整介面。
+- **請求**：帶 `client_id` 去重。來源 run 先在 requester 所屬房間授權，回給對方的請求不附該房間或 run 資料。
+- **核准前**：B 選檔後，Sharing 請 files `StageDelivery`，把選定的檔複製到 A 的 `inbox/<B>/<request_id>/` 暫存區並算雜湊；同一請求重做只得到同一份暫存。B 也能先從裝置上傳到自己的檔案再選。
+- **核准**：Sharing 在自己的交易寫終態、交付 ID、雜湊、顯示檔名與收據，不呼叫 files 或 audit，所以不違反「交易不跨模組」。核准、拒絕、逾期與撤回以條件更新競爭，提交後才發通知；重送只找回原交付。檔案位元組不進 SQLite。
+- **核准後**：files `PublishDelivery` 把暫存區改成正式、唯讀的收件夾。重啟時補做還沒公開的交付，並對沒核准的請求 `DiscardDelivery`。
+- **下載**：用 `delivery_id`，由 Sharing 重新確認是原請求者並記下載收據，再由 files 讀檔、比對雜湊後回傳。
+- **稽核**：audit 按收據 ID 冪等匯入雜湊鏈，交付在 Sharing 提交時就已有稽核證據。
+- M4 加授權型態（until、standing）、跨人 `Fetch`、訪客問答、管理員查詢與核准後自動叫 bot 續跑。這些都是新的用例與資料表，上面的請求、暫存、交付與收據不改。
 
 ## 擁有的資料
 ```
-access_requests(id, requester_user_id, requester_bot_id, owner_user_id, description, paths_json,
-                reason, state[pending|approved|denied|expired], decided_at, grant_id)
+access_requests(id, client_id, requester_user_id, requester_bot_id, owner_user_id, description, paths_json,
+                reason, source_run_id, state[pending|approved|denied|expired|cancelled], decided_at, grant_id)
+deliveries(id, request_id, from_user_id, to_user_id, files_json[name, sha256, size], published_at)
+access_receipts(id, request_id, delivery_id, kind[requested|decided|downloaded|...], actor_user_id, ts)
 grants(id, owner_user_id, grantee_user_id, scope_paths_json, mode[once|until|standing],
        expires_at, revoked_at, request_id, created_at)
 guest_quota(day, asker_user_id, owner_user_id, count)

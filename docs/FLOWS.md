@@ -4,11 +4,10 @@
 
 ---
 
-## 試點先驗的流程
+## M0、M1 先驗的流程
 
 - **M0**：真 Mac 以合成資料跑選用引擎的唯讀回合、取消、續接；用真 iPhone 從該台 Mac 的私有 HTTPS 讀回合結果。
-- **M1**：用主機管理者發的碼開通手機 Web（F1/F2 的試點路徑），送工作、看結果、取消、重連與手動續跑（F3/F13/F14）。[主機啟動](./systems/server.md#試點部署m1m1p) 與 [手機協定](./contracts/client-api.md#手機-web-契約m1m1p) 定義目前的實作。
-- **M1P**：兩個真帳號走使用者自己提出、對方選檔、本人下載並回原工作的 F9，重啟後在收件匣補查交付。接入 bot 自動等待、授權類型或推播時，再驗相應的完整路徑。
+- **M1**：擁有者經 control 建立並開通手機 Web，擁有者或管理員在 Web 新增成員、由 helper 佈建帳號並發開通碼（F1/F2，M1 不經 Server App 與 tsnet）；每位成員送工作、看結果、取消、重連與手動續跑（F3/F13/F14）；成員之間走使用者自己提出、對方選檔、本人下載並回原工作的 F9，重啟後在收件匣補查交付。[主機設定](./systems/server.md#m1-的部署) 與 [手機協定](./contracts/client-api.md#m1-的手機-web-契約) 定義目前的實作。bot 自動等待、授權類型與推播在 M4 驗完整路徑。
 
 ## F1 首次安裝
 1. **Server App** 檢查前置條件、安裝元件、註冊服務。
@@ -62,7 +61,7 @@
 
 ## F9 跨人取檔
 
-M1P 只做 [人請、人批、人下載](./LEAN-PILOT.md#3-雙人試點人請人批人下載)。下面是完整平台的版本；其中第 3 步的自動續跑要先另寫設計，解決「請求已建立、run 還沒記下在等哪個請求」時重啟的接回問題，再加入：
+M1 只做 [人請、人批、人下載](./DELIVERY.md#4-成員之間人請人批人下載)。下面是完整平台的版本（M4）；其中第 3 步的自動續跑要先另寫設計，解決「請求已建立、run 還沒記下在等哪個請求」時重啟的接回問題，再加入：
 1. A 的 bot 呼叫 `files.request(B, "Q3 報告", reason)` → **sharing** `RequestFiles` → `access.requested` → **notify** 推播給 B。A 的 bot 收到「已送出 #req」並結束回合。
 2. B 在收件匣勾選檔案、選授權方式（單次／限時／長期）→ **sharing** `DecideRequest`。
 3. **files** `Deliver` 到 A 的 `inbox/B/<req>/` → **sharing** 提交交付與稽核收據 → `access.resolved` 喚醒 **orchestrator** 補查，從持久等待意圖排入後續工作，帶入已授權的交付參照。
@@ -88,9 +87,9 @@ M1P 只做 [人請、人批、人下載](./LEAN-PILOT.md#3-雙人試點人請人
 2. 上線：`hello{last_ev_seq}` → **gateway** 從 event_log 補發 → `ready` → 恢復輸入。
 
 ## F14 伺服器重啟
-1. **store** 開啟 SQLite；**orchestrator** 先補查未排程的已提交訊息、已有最終訊息但未標完成的 run。M1P 由 **sharing** 讓收件匣按持久狀態補回交付；機器交接啟用後再補查 parked 的等待意圖與已完成請求。
+1. **store** 開啟 SQLite；**orchestrator** 先補查未排程的已提交訊息、已有最終訊息但未標完成的 run。**sharing** 補做還沒公開的交付、清掉沒核准的暫存區，收件匣按持久狀態補回；機器交接啟用後再補查 parked 的等待意圖與已完成請求。
 2. `queued` 繼續排程；執行中但沒有最終訊息的 run 先確認舊程序已停，再標 interrupted 讓人續跑。取消中的 run 繼續收尾。後期啟用 sandbox、browser 時，各自對帳與清理。
-3. 客戶端重連以持久狀態更新畫面；使用者可對「已中斷」的 run 點「續跑」。試點的故障情境見 [TESTING](./TESTING.md#試點必測案例)。
+3. 客戶端重連以持久狀態更新畫面；使用者可對「已中斷」的 run 點「續跑」。M1 的故障情境見 [TESTING](./TESTING.md#m1-必測案例)。
 
 ## F15 設定訂閱登入
 1. 「我 → 憑證 → ChatGPT 訂閱」→ **credentials** `StartSubscriptionLogin` → **host** 以成員帳號執行 `codex login --device-auth` → 客戶端顯示網址與代碼。

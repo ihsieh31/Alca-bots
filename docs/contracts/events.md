@@ -12,9 +12,9 @@
 - **訂閱者在自己的模組裡反應**：處理函式呼叫自己模組的用例，交易範圍不跨模組。
 - **每個事件一列**：同一列不放兩個事件，讓測試能逐一比對。
 
-## 試點啟用的事件
+## M1 啟用的事件
 
-M1：Messaging 的 `message.created` 喚醒 Orchestrator 與 Gateway；Orchestrator 的 `run.state_changed`、`run.event` 更新 Gateway。M1P：Sharing 的 `access.requested`、`access.resolved` 更新收件匣；模型自動等待啟用後再讓 Orchestrator 訂閱 `access.resolved`。下表同時列出它們後續可新增的訂閱者；測試依啟用流程核對發佈點與實際訂閱，重要狀態一律從擁有者補查。
+M1：Identity 的 `user.created`（files 建家目錄、bots 建預設 bot）、`user.disabled`（orchestrator 取消該成員的 run）、`device.revoked`（gateway 關閉串流）；Messaging 的 `message.created` 喚醒 Orchestrator 與 Gateway；Orchestrator 的 `run.state_changed`、`run.event` 更新 Gateway；Sharing 的 `access.requested`、`access.resolved` 與 files 的 `file.delivered` 更新收件匣；`audit.appended` 推給被記錄的成員。M4 啟用 bot 自動等待時，Orchestrator 才訂閱 `access.resolved`，只是新增訂閱者，不改事件內容。下表同時列出它們後續可新增的訂閱者；測試依啟用流程核對發佈點與實際訂閱，重要狀態一律從擁有者補查。
 
 ## 怎麼檢查
 | 檢查 | 位置 | 失敗的情況 |

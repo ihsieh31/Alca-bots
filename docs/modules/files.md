@@ -22,7 +22,10 @@ Write(ctx, p Principal, ownerID, path, r io.Reader) error
 Upload(ctx, p Principal, dest, r io.Reader, size int64) (FileEntry, error)
 MoveToTeam / MoveToPrivate(ctx, owner Principal, path) error     // 能力 visibility.set
 Clone(ctx, srcUser, srcPath, dstDir string) error                // 給 sandbox、sharing
-Deliver(ctx, fromUser, toUser, requestID, paths []string) (string, error)
+StageDelivery(ctx, fromUser, toUser, requestID string, paths []string) ([]FileHash, error)  // 冪等
+PublishDelivery(ctx, toUser, requestID string) error
+DiscardDelivery(ctx, toUser, requestID string) error
+OpenDelivery(ctx, toUser, requestID, name, wantSHA256 string) (io.ReadCloser, error)
 PrepareGuestDir(ctx, ownerID) (dir string, cleanup func(), error)
 CreateWorktree(ctx, userID, repo, taskID string) (dir string, cleanup func(), error)
 ```
@@ -42,7 +45,7 @@ type Authorizer interface {        // sharing 實作
 - **授權**：`List`、`Open` 在呼叫者不是擁有者時詢問 `Authorizer`；擁有者讀自己的檔案直接放行。
 - **路徑安全**：`Resolve` 正規化路徑、展開符號連結後，確認結果仍在擁有者的家目錄內。
 - **複製**：macOS 用 `clonefile`（瞬間完成、寫時複製、不佔額外空間）；Linux 用 reflink，不支援時退回一般複製。
-- **投遞**：`Deliver` 把檔案複製到收件者的 `inbox/<from>/<request_id>/`，檔案屬於收件者帳號、權限唯讀。
+- **投遞**（M1 起）：`StageDelivery` 在核准前把選定的檔 clone 到收件者的 `inbox/<from>/<request_id>/` 暫存區並回傳雜湊；`PublishDelivery` 在 Sharing 提交核准後把它改成正式、唯讀、屬於收件者帳號；`DiscardDelivery` 清掉沒核准的暫存。三者都冪等，重啟時由 Sharing 依自己的狀態補做。
 - **檔案權限**：家目錄屬於 `alca-<name>`（0700），`_alca` 透過 ACL 讀寫，所以 alcad 能服務 UI 的檔案瀏覽，而成員之間互相讀不到。
 - **索引**：以 FSEvents（macOS）／inotify（Linux）增量更新 `file_index`，供 UI 列表、搜尋與 sharing 的團隊可見清單使用。
 - **大小**：上傳單檔 ≤ 100MB。

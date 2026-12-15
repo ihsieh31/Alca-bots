@@ -3,9 +3,9 @@
 > 層：L2 ｜ 層次：5 ｜ 套件：`server/internal/domain/engine`（轉接器在 `engine/adapters/<name>`）
 > 匯入：credentials、governance、policy ｜ 被誰使用：orchestrator
 
-## 試點 adapter
+## M1 的 adapter
 
-先實作 M0 選定且驗過登入、限制及續接的一個 adapter。由 [成員 worker](../contracts/rpc.md#成員-worker) 啟動引擎，將本 run 的快照材料和該次嘗試的指令目錄傳給 adapter，事件帶 run／attempt ID。worker 回報取消是否已收完程序，並在失去 coordinator 時收回該程序組；checkpoint 只提供給已經授權續跑的同一 run。新增 adapter 與啟用後面工具時，各自重驗對應 [SPIKES](../SPIKES.md)。
+先實作 M0 選定且驗過登入、限制及續接的一個 adapter。由 [成員 worker](../contracts/rpc.md#成員-worker)（有工作才由 alca-helper 以成員帳號啟動）啟動引擎，將本 run 的快照材料和該次嘗試的指令目錄傳給 adapter，事件帶 run／attempt ID。worker 回報取消是否已收完程序，並在失去 coordinator 時收回該程序組；checkpoint 只提供給已經授權續跑的同一 run。新增 adapter 與啟用後面工具時，各自重驗對應 [SPIKES](../SPIKES.md)；新 adapter 只是多一份實作，不改 Plan、Supervisor 與正規化事件。
 
 ## 職責
 決定這次執行用哪個引擎與哪份憑證（Plan）；以成員的系統帳號啟動、管理、回收引擎程序（Supervisor）；把不同引擎的輸出轉成同一套正規化事件（Adapter）。
@@ -54,7 +54,7 @@ type Adapter interface {        // 每種引擎一個實作
 - 同一個 (bot, room) 換了引擎或憑證來源時，開新 session，並請 contextpack 把房間近況以摘要帶入。
 
 ### Supervisor：程序管理
-- 透過 `host.Spawner` 以 `alca-<name>` 帳號啟動；試點走以該 UID 執行的成員 worker。
+- 透過 `host.Spawner` 以 `alca-<name>` 帳號啟動：helper 讓該成員的 worker 在線，worker 以成員 UID 開引擎。
 - **Claude Code**：每次執行一個程序；回合結束後保留 120 秒接收追加輸入（熱），之後結束；下次用 `--resume` 冷啟動。
 - **Codex**：每個「使用者 × 憑證來源」一個 `codex app-server` 程序，承載該來源下所有 bots 的 thread；沒有執行中的 turn 超過 120 秒就結束。
 - 卡住偵測：5 分鐘沒有任何事件 → `Interrupt` → 30 秒後強制結束。

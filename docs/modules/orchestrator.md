@@ -44,15 +44,15 @@ orchestrator 只做**排程與串接**：它擁有 run、觸發游標、嘗試�
 - 以 `orchestrator_` 前綴管理上列狀態。資料與游標放自己的交易；其他模組的記錄透過其用例讀寫。
 - 單元測試用假的下層實作（假的 governance 回傳不同上限、假的 messaging 回傳不同的回應者），證明 orchestrator 的行為只跟著這些輸入變。
 
-## 試點的狀態與提交順序
+## M1 的狀態與提交順序
 
-M1 在同一筆交易保存 `room_cursor(room_id, last_seq)`、對應的 run 與 `trigger_seq`。run 以 `(trigger_message_id, bot_id)` 唯一。啟動前由 contextpack 寫好輸入快照（觸發訊息、可讀範圍、工作區版本），orchestrator 只存它的 ID 與新的 `attempt_id`；只有目前嘗試的事件會採納。訊息、最終回覆與狀態恢復由 [試點順序](../LEAN-PILOT.md#2-每個-run-讀哪份輸入) 定義。續跑以使用者的請求鍵去重；取消意圖提交後由 worker 收尾，與最終回覆按同一 run 序列化。
+M1 在同一筆交易保存 `room_cursor(room_id, last_seq)`、對應的 run 與 `trigger_seq`。run 以 `(trigger_message_id, bot_id)` 唯一。啟動前由 contextpack 寫好輸入快照（觸發訊息、可讀範圍、工作區版本），orchestrator 只存它的 ID 與新的 `attempt_id`；只有目前嘗試的事件會採納。訊息、最終回覆與狀態恢復由 [DELIVERY §3](../DELIVERY.md#3-每個-run-讀哪份輸入) 定義。續跑以使用者的請求鍵去重；取消意圖提交後由 worker 收尾，與最終回覆按同一 run 序列化。
 
-M1P 的人對人交付全在 Sharing，orchestrator 不參與；請求者拿到檔案後從原房間送出下一則工作，走一般的訊息流程。核准後自動叫 bot 續跑不在試點範圍，理由見 [雙人試點](../LEAN-PILOT.md#3-雙人試點人請人批人下載)。
+每個 run 記 `owner_user_id`（觸發者），讀取時只對擁有者可見，別人得到「不存在」。排隊依 governance 的 `max_concurrent_runs` 與每人輪流。M1 的人對人交付全在 Sharing，orchestrator 不參與；請求者拿到檔案後從原房間送出下一則工作，走一般的訊息流程。核准後自動叫 bot 續跑在 M4 以新的等待意圖表加入，見 [DELIVERY §4](../DELIVERY.md#4-成員之間人請人批人下載)。
 
 ## 擁有的資料
 ```
-runs(id, bot_id, room_id, chain_id, task_id, trigger_kind, trigger_ref, trigger_seq, input_snapshot_id,
+runs(id, owner_user_id, bot_id, room_id, chain_id, task_id, trigger_kind, trigger_ref, trigger_seq, input_snapshot_id,
      mode[normal|guest|admin_query], state, current_attempt_id, engine, credential_source,
      engine_session_id, queued_at, started_at, ended_at, tokens_in, tokens_out, cost_usd, error_code, parked_on)
 run_attempts(id, run_id, n, worker_member_id, state, started_at, ended_at)   -- 每次嘗試一列
@@ -143,7 +143,7 @@ ListRuns(ctx, by Principal, filter) ([]Run, error)
 預設最長 30 分鐘、最多 200 次工具呼叫（governance 團隊政策的 `run_limits`）。到達上限時暫停並詢問擁有者要不要繼續。
 
 ### 重啟恢復
-啟動時從持久資料補查。已提交最終訊息的 run 補標完成；沒有最終訊息的 `starting`、`running`、`waiting_approval` 標成 `interrupted`，不自動重跑。`parked` 檢查它等待的持久狀態，已決定者依等待代次及消費收據推進，尚未決定者保持原狀。M1／M1P 的補查、去重及取消窗口以 [LEAN-PILOT](../LEAN-PILOT.md) 為準；後續每新增一種喚醒來源，都需定義相同等級的恢復規則。
+啟動時從持久資料補查。已提交最終訊息的 run 補標完成；沒有最終訊息的 `starting`、`running`、`waiting_approval` 標成 `interrupted`，不自動重跑。`parked` 檢查它等待的持久狀態，已決定者依等待代次及消費收據推進，尚未決定者保持原狀。M1 的補查、去重及取消窗口以 [DELIVERY](../DELIVERY.md) 為準；後續每新增一種喚醒來源，都需定義相同等級的恢復規則。
 
 ## 擴充點
 - 新的觸發來源：說明資料擁有者、觸發 ID、重啟時的補查與去重，再在觸發表加一列，接對應的喚醒。
@@ -155,5 +155,5 @@ ListRuns(ctx, by Principal, filter) ([]Run, error)
 - orchestrator 的測試裡沒有「誰可以做什麼」的案例；那些案例在 messaging、bots、sharing、governance 的測試裡。
 - 併發上限與每人輪流在壓力測試下成立。
 - parked 的執行在伺服器重啟後仍能被結果喚醒。
-- 試點的 [R1–R6](../TESTING.md#試點必測案例) 在真 SQLite 上以停機點重現。
+- M1 的 [R1–R8](../TESTING.md#m1-必測案例) 在真 SQLite 上以停機點重現。
 - 平台額外延遲：熱 ≤ 300ms、冷 ≤ 1.5s（GOALS §8.2）。

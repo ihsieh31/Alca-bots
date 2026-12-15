@@ -13,7 +13,7 @@
 5. [docs/STAGES.md](docs/STAGES.md)：目前階段，以及這個階段可以實作哪些模組。
 6. [docs/TESTING.md](docs/TESTING.md)：三種測試、哪些整合一定要接真程式、怎麼回報主機驗證。
 
-7. [docs/LEAN-PILOT.md](docs/LEAN-PILOT.md)：第一條可用流程、資料擁有者、恢復與雙人交接。
+7. [docs/DELIVERY.md](docs/DELIVERY.md)：M1 就放進去的多人部分、每個 run 讀哪份輸入、恢復與成員之間的交接。
 
 ## 程式放在哪裡
 | 要做的事 | 位置 |
@@ -27,7 +27,7 @@
 | Mac 原生能力（只在伺服器主機的 Mac App） | `apps/macos/Alca/`，並在 `web/src/bridge/` 加對應方法；網頁版要有同名的替代做法 |
 
 ## 加一個功能的步驟
-1. **確認在目前階段的範圍內**：對照 [STAGES.md](docs/STAGES.md) 的範圍表。以目前要驗證的使用路徑組裝小介面；需要新能力時一起更新階段與驗收。
+1. **確認在目前階段的範圍內**：對照 [STAGES.md](docs/STAGES.md) 的範圍表。需要新能力時一起更新階段與驗收。模組第一次出現就照模組文件的最終設計寫；已經做好的模組只做新增，不改既有的表、介面與機制（[一次做好，不是一次做完](docs/STAGES.md#一次做好不是一次做完)）。
 2. **找出擁有它的模組**：看模組地圖的「一句話職責」。一個用例放在擁有那份業務的模組裡。
 3. **先改文件**：更新該模組的文件；如果改到模組之間交換的資料，更新 `docs/contracts/` 的契約。
 4. **實作用例**：在領域模組寫用例；需要別的模組的能力時，依層次往下匯入；需要上層的能力時，在自己的模組定義一個小介面，在 `cmd/alcad` 注入實作；「事情發生後別人要反應」的情況，發一個 bus 事件（先登記在 events.md）。
@@ -41,11 +41,13 @@
 - **反應用事件**：發出者把狀態存在自己的表裡，事件用來通知，不帶命令。[contracts/events.md](docs/contracts/events.md) 是事件的唯一來源；要發或要聽一個事件，先改那張表，再改 `bus/registry.go` 與模組文件。模組只拿到 `bus.For("<模組名>")` 的用戶端，沒登記的發佈與訂閱會被拒絕。
 - **資料透過擁有者存取**：每張表屬於一個模組，其他模組呼叫它的介面。
 - **新規則放擁有它的模組，不放 orchestrator**：orchestrator 只做排程與串接（排隊、併發、啟動與續跑、迴圈防護的計數）。誰該回應、能不能做、誰看得到、上限多少，放在擁有那份資料的模組，orchestrator 只加一行呼叫。對照表見 [orchestrator 的職責邊界](docs/modules/orchestrator.md#職責邊界)。審查時看到 orchestrator 裡出現這類判斷，請移到擁有者。
-- M1 起，CI 的 `server/tools/archcheck` 會依 §4.2 驗證匯入方向，依 events.md 驗證事件的發出者、訂閱者與模組文件，依 [STAGES.md](docs/STAGES.md) 確認啟用流程與檢查範圍，依 [TESTING.md](docs/TESTING.md) 驗證假程式只被單元測試匯入；新增模組或事件時同步更新那些表。
+- M1 起，CI 的 `server/tools/archcheck` 會依 §4.2 驗證匯入方向，依 events.md 驗證事件的發出者、訂閱者與模組文件，依 [STAGES.md](docs/STAGES.md) 確認啟用流程與檢查範圍，依 [TESTING.md](docs/TESTING.md) 驗證假程式只被單元測試匯入，並比對上一個階段標籤確認遷移、模組介面與契約只有新增；新增模組或事件時同步更新那些表。
 
 ## 分階段實作
 
 先完成 [STAGES.md](docs/STAGES.md) 目前階段對應的使用路徑，再用 `make verify-host` 交付 [GOALS §9](docs/GOALS.md#9-里程碑) 的真機報告，給使用者審查階段調整。M0 只做 [M0 必要檢查](docs/STAGES.md#m0-必要檢查)，程式只放 `spikes/` 與 `verify/`，不建 `server/`；M1 開始加產品與架構檢查。
+
+**一次做好，不是一次做完。** M1 起就是多人架構：多個帳號、每位成員的 worker 以自己的 OS 帳號執行、每筆資料帶擁有者、權限邊界照最終設計。每個階段做出來的模組都是最終形狀，後面的階段只加新模組，或在既有模組加新操作、新表、帶預設值的新欄位；不改既有表的鍵與意義、不改既有介面、不換掉既有機制，也不寫「之後再補」的單人捷徑（寫死唯一使用者、在設定檔登記成員、跳過擁有者檢查）。真的要改既有設計，先在 [DECISIONS](docs/DECISIONS.md) 寫理由並由使用者核准。完整規則見 [STAGES](docs/STAGES.md#一次做好不是一次做完)。
 
 ## 測試一定接真程式
 

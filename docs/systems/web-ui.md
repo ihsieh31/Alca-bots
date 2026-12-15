@@ -4,7 +4,7 @@
 
 ## 手機優先的第一條路徑
 
-M1 用同一份 Web UI 在 iPhone Safari 完成「開通 → 送出 → 查看／取消／續跑」。`sync/` 包裝同源 session、REST、HTTP 串流與回到前景的補查，將持久資料和未完成的文字預覽分開；實作依 [手機 Web 契約](../contracts/client-api.md#手機-web-契約m1m1p)。M1P 加收件匣，讓人選檔、確認對象、下載並返回原工作。需要安裝、推播、增量重播或離線歷史時，再沿用下列結構加入對應能力。
+M1 用同一份 Web UI 在 iPhone Safari 完成「開通 → 送出 → 查看／取消／續跑」，也包含成員管理（擁有者與管理員新增、停用成員、發開通碼）、訂閱登入與收件匣。`sync/` 包裝同源 session、REST、HTTP 串流與回到前景的補查，將持久資料和未完成的文字預覽分開；實作依 [手機 Web 契約](../contracts/client-api.md#m1-的手機-web-契約)。收件匣讓人選檔、確認對象、下載並返回原工作。需要安裝、推播、增量重播或離線歷史時，再沿用下列結構加入對應能力。
 
 ## 職責
 所有使用者介面，也是成員唯一的入口（[D19](../DECISIONS.md)）。同一份程式在手機和成員的 Mac 上是 PWA，在伺服器主機上被 Alca.app 載入。
@@ -28,7 +28,7 @@ web/src/
 │   ├── bots/         bot 管理、persona、排程（主 bot 的「主動」頁籤位置）
 │   ├── handoff/      登入接手的遠端分頁畫面
 │   └── admin/        成員、政策、預算、價格、團隊憑證、工具分類、稽核、用量報表
-├── sync/         唯一和伺服器說話的地方：REST 客戶端、即時串流（試點 fetch 串流，後續 WebSocket）、event_log 補齊、IndexedDB 快取
+├── sync/         唯一和伺服器說話的地方：REST 客戶端、即時串流（M1 用 fetch 串流，M5 加 WebSocket）、event_log 補齊、IndexedDB 快取
 ├── protocol/     由 server/pkg/protocol 產生的型別
 ├── bridge/       原生能力介面：web.ts（PWA）、macos.ts（Mac 外殼）
 ├── ui/           共用元件（按鈕、清單、卡片、對話框、Markdown 顯示）
@@ -42,7 +42,7 @@ web/src/
 
 ## sync：資料與即時同步
 - **狀態**：每種資源一個 Signal store（rooms、messages by room、runs、approvals、…），由 sync 寫入，features 讀取。
-- **即時（試點）**：用同源 `fetch` 讀 `GET /api/v1/stream` 的 NDJSON 串流，cookie 自動帶上；斷線就重連，收到 `ready` 後重讀訊息、run 與收件匣的快照（[Client API](../contracts/client-api.md#手機-web-契約m1m1p)）。
+- **即時（M1）**：用同源 `fetch` 讀 `GET /api/v1/stream` 的 NDJSON 串流，cookie 自動帶上；斷線就重連，收到 `ready` 後重讀訊息、run 與收件匣的快照（[Client API](../contracts/client-api.md#m1-的手機-web-契約)）。
 - **即時（完整平台）**：一條 WebSocket；收到事件更新對應 store。
 - **補齊（完整平台）**：送 `hello{last_ev_seq}`；收到 `resync_required` 時重新抓取房間列表與各房間最新一頁。
 - **樂觀送出**：訊息先以 `client_id` 顯示為「送出中」，收到確認後換成伺服器的 seq。

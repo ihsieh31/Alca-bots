@@ -6,6 +6,8 @@
 ## 職責
 登記與取用所有憑證：個人的 Claude / ChatGPT 訂閱登入、個人與團隊的 API key、個人的 Composio key。負責訂閱登入流程，並在執行時把正確的憑證交給 engine 或 llmproxy。
 
+M1 就有訂閱登入：登入指令由該成員的 worker 以成員帳號在虛擬終端執行（worker RPC `worker.login`），取得的 token 存 vault，狀態記在下表。API key、團隊憑證與 llmproxy 在 M3 加，是新的 `kind` 與新用例，不改下表與訂閱流程。
+
 ## 擁有的資料
 ```
 credentials(id, owner[org|user], user_id, kind, label, vault_ref, status[active|expired|error],
