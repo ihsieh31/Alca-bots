@@ -62,7 +62,7 @@
                                                │  alca-helper（root，極小）：建帳號、以指定帳號啟動程序   │
                                                ├──────────────────────────────────────────────────┤
                                                │  alca-sessiond（主控台登入者的 LaunchAgent）：        │
-                                               │    ├─ 瀏覽器橋接 → ego lite（每人一個 profile）         │
+                                               │    ├─ 瀏覽器管理 → ego lite（每人一個實例，用到才開）    │
                                                │    └─ 沙盒驅動  → Apple container（用完即毀）           │
                                                └──────────────────────────────────────────────────┘
                   外部：Anthropic / OpenAI / OpenRouter API、Composio、Tailscale 協調伺服器
@@ -103,7 +103,7 @@
 | Mac 操作端 | Swift + WKWebView 外殼，載入 App 內附的 UI，所以離線也能開 |
 | Mac 伺服器 App | SwiftUI 選單列 App；用 `SMAppService` 註冊背景服務 |
 | 沙盒 | Apple `container`（macOS 26，每個容器是一個輕量 VM）；Linux 用 rootless podman |
-| 瀏覽器 | ego lite + 官方 `ego-browser` skill；Linux 用無頭 Chromium |
+| 瀏覽器 | ego lite（每人一個獨立實例）+ 官方 `ego-browser` skill；Linux 用無頭 Chromium |
 | 引擎 | Claude Code CLI（官方安裝器安裝、鎖定版本）；Codex CLI（內附、鎖定版本） |
 
 ---
@@ -115,7 +115,7 @@
 - Apple Silicon、macOS 26 以上。
 - **開機自動登入**一個「主控台帳號」：ego lite 和 Apple container 都需要桌面登入狀態。
 - 關閉睡眠（`pmset`）；斷電後自動開機。
-- 已安裝 ego lite 並完成首次設定；已安裝 Apple `container` 並啟動其系統服務。
+- 已安裝 ego lite（由伺服器 App 自動下載官方安裝檔、鎖定版本）；已安裝 Apple `container` 並啟動其系統服務。
 - 已安裝 Claude Code（由伺服器 App 代為安裝鎖定的版本）。
 
 > Linux 對應：systemd 取代 launchd；`useradd` 取代 macOS 帳號管理；沒有主控台帳號，alca-sessiond 改以服務帳號執行無頭 Chromium 與 podman。
@@ -140,7 +140,7 @@
 | `alca-sessiond` | 主控台帳號 | launchd（LaunchAgent） | 是 | ≤ 30MB |
 | `claude`（Claude Code） | `alca-<name>` | alca-helper（應 alcad 要求） | **否**：每次執行啟動，閒置 120 秒結束 | 依引擎而定 |
 | `codex app-server` | `alca-<name>` | alca-helper | **否**：該使用者有執行中任務時才存在，閒置 120 秒結束 | 依引擎而定 |
-| ego lite | 主控台帳號 | 開機自動啟動 | 是 | 不計入平台預算 |
+| ego lite（每人一個實例） | 主控台帳號 | alca-sessiond，該使用者的 bot 要用時 | **否**：閒置 10 分鐘關閉；同時最多 3 個 | 不計入平台預算 |
 | 沙盒容器 | VM | alca-sessiond | **否**：用完即毀 | 每個上限 2GB |
 
 ### 3.4 alca-helper：唯一的 root 程序
@@ -166,6 +166,7 @@
 ├── vault/          加密的機密資料（金鑰存在系統 Keychain）
 ├── runs/YYYY/MM/<run_id>.jsonl.zst          引擎原始事件紀錄，保留 30 天
 ├── backups/
+├── browser/<name>/  每人的 ego lite 資料目錄（主控台帳號擁有，0700）
 └── homes/
     └── <name>/                              = alca-<name> 的家目錄（0700）
         ├── workspace/
@@ -206,7 +207,7 @@ alcad 內部分成以下模組。**每個模組只擁有自己的資料表，別
 | 11 | **Vault & LLM Proxy** | 機密加解密；本機 API 代理：換 key、計量、預算攔截 | credentials, usage | `Proxy` 端點、`Issue(run token)` | 決定預算多少（Admin 設定） |
 | 12 | **Connectors** | Composio MCP 代理：注入使用者金鑰、標記讀／寫動作 | connector_accounts | MCP 代理端點 | 決定寫動作放不放（問 Policy） |
 | 13 | **Sandbox Manager** | 透過 alca-sessiond 開關容器、掛載 APFS 複本、回寫變更 | sandboxes | `Open`、`Exec`、`Diff`、`Apply`、`Destroy` | 判斷何時該用沙盒 |
-| 14 | **Browser Broker** | 透過 alca-sessiond 把 `ego-browser` 呼叫釘在呼叫者的 profile；處理接手 | browser_profiles | shim 的 socket、接手串流 | 頁面操作邏輯（交給 skill） |
+| 14 | **Browser Broker** | 透過 alca-sessiond 管理每人一個 ego lite 實例的啟動與關閉，把 `ego-browser` 呼叫只接到呼叫者自己的實例；處理接手 | browser_instances | shim 的 socket、接手串流 | 頁面操作邏輯（交給 skill） |
 | 15 | **Scheduler & Events** | 排程、內部事件匯流排；**主動式主 bot 的擴充點** | schedules | `Every`、`On(event)` | 主動行為的判斷（延後） |
 | 16 | **Notifications** | WS 即時推送、Web Push、Mac 原生通知轉發、勿擾時段 | push_subscriptions, notif_prefs | `Notify(user, kind, payload)` | 決定事件是否重要（由發起模組給優先級） |
 | 17 | **Admin** | 政策、預算、功能開關、用量報表 | policies | Admin REST | 執行層面的攔截（由 Proxy、Policy 執行） |
@@ -306,7 +307,7 @@ usage(day, user_id, bot_id, credential_source, model, tokens_in, tokens_out, cos
 policies(scope[org|user], user_id, json)                                   -- §13
 
 sandboxes(id, run_id, user_id, state, image, created_at, destroyed_at, mounts_json)
-browser_profiles(user_id, ego_profile_id, state)
+browser_instances(user_id, data_dir, state[stopped|starting|running], pid, endpoint, last_used_at)
 schedules(id, bot_id, room_id, cron, prompt, enabled, next_at, created_by)
 push_subscriptions(id, device_id, endpoint, keys_json)
 notif_prefs(user_id, quiet_hours_json, rules_json)
@@ -680,35 +681,72 @@ A（或 A 的 bot）呼叫 team.ask(B, "你們上週的 API 規格定案了嗎�
 
 ## 11. 瀏覽器
 
-### 11.1 結構
+### 11.1 選擇【決定】
+
+討論過三條路：
+- A. 自製 ego 風格的瀏覽器工具為主、ego lite 為選配；
+- B. 只用 ego lite、每人一個獨立實例；
+- C. 只用自製。
+
+**使用者選 B。** 理由是 ego lite 的頁面快照品質和真人瀏覽器的特性（比較少遇到驗證碼）是自製版短期內追不上的，而這兩點對「做研究」這個主要用途最重要。
+
+自製版不做，但記錄為 S1 不成立時的退路（§11.6）。
+
+### 11.2 為什麼是「每人一個實例」而不是「每人一個 profile」
+
+如果只開一個 ego lite、用 profile 區分使用者，bot 寫的 JavaScript 能呼叫完整的瀏覽器介面，理論上可以碰到別人的 profile，攔不攔得住無法保證。
+
+**改成每人一個獨立實例（各自的程序、各自的資料目錄），bot 手上根本沒有通往別人實例的連線**，隔離是結構上的，不靠攔截。
+
+### 11.3 結構
 
 ```
 bot（以 alca-<name> 執行）
   └─ 執行 ego-browser（PATH 上是 Alca 的 shim，不是原版）
        └─ unix socket → alca-sessiond（主控台帳號）
-            ├─ 以 getpeereid 取得呼叫者 uid → 對應使用者 → 對應 ego lite profile
-            ├─ 用真正的 ego-browser 執行，task space 固定建立在該使用者的 profile
+            ├─ 以 getpeereid 取得呼叫者 uid → 對應使用者
+            ├─ 該使用者的 ego lite 實例沒開 → 啟動（資料目錄 = browser/<name>/）
+            ├─ 把呼叫接到「該使用者的實例」的控制端點，且只接這一個
             └─ 監看動作：送出表單、付款 → Policy（R3）
 ```
 
-- **每位使用者一個 ego lite profile**。task space 建立時就決定 profile，同一個 profile 內的 cookie 共用，不同 profile 之間互不相通。
-- 官方 `ego-browser` skill 原封不動裝進共用 skills 目錄；bots 照官方用法操作，對它們來說 shim 是透明的。
-- **【驗證 S1，最高風險】** bot 寫的 JavaScript 是在 ego 的執行環境裡跑，理論上可以呼叫 API 去碰別的 profile。必須實測 shim 能否強制鎖定 profile。如果不能，依序退守：
-  1. 每位使用者一個獨立的 ego lite 實例（各自的資料目錄）；
-  2. 只有一位指定使用者能用「帶登入」的瀏覽，其他人用不帶登入的 Space；
-  3. 降級成每人一個獨立資料目錄的 Chromium（與 Linux 方案相同）。
+- **安裝與版本**：ego lite 是閉源的免費程式，**不能打包進我們的安裝檔重新散布**。伺服器 App 在安裝時自動下載官方安裝檔、安裝、鎖定版本（記在 `version.json`），並關閉 ego lite 的自動更新，改由伺服器 App 統一升級。使用者感覺起來就像內建。
+- **資料目錄**：`ALCA_DATA/browser/<name>/`，屬於主控台帳號，權限 0700。所有 `alca-*` 帳號（包含擁有者自己的 bots）都**讀不到**任何資料目錄，只能透過 shim 操作瀏覽器。
+- **skill**：官方 `ego-browser` skill 原封不動裝進共用 skills 目錄；bots 照官方用法操作，shim 對它們是透明的。
 
-### 11.2 登入接手
+### 11.4 實例生命週期（用到才開）
+
+| 項目 | 預設 |
+|---|---|
+| 啟動時機 | 該使用者的 bot 第一次呼叫 `ego-browser` 時 |
+| 閒置關閉 | 10 分鐘沒有任何呼叫（登入狀態存在資料目錄，重開不會掉） |
+| 同時開啟上限 | 3 個（16GB 主機）；超過就排隊，最久沒用的實例優先關閉 |
+| 冷啟動 | 目標 ≤ 3 秒 |
+| 當掉 | 自動重啟一次；再失敗就回報 bot「瀏覽器暫時無法使用」 |
+
+實例的記憶體由 ego lite 決定，不計入平台常駐預算；M0 會量測每個實例的閒置與工作中記憶體，再依結果調整同時開啟的上限。
+
+### 11.5 登入接手
 
 - bot 遇到登入牆時呼叫 ego 的 `task.handOff()`。Browser Broker 收到後發出 `browser.handoff_needed`，推播給擁有者：「研究員需要你登入 xxx.com」。
 - 使用者點開後，客戶端顯示**該分頁的遠端畫面**：
   - alca-sessiond 用 CDP 的 `Page.startScreencast` 串流那一個分頁的畫面（約 5–10fps 的 JPEG）；
   - 使用者的點擊與鍵盤輸入用 `Input.dispatch*` 送回去。
   - 手機 PWA 和 Mac App 都能用。
-- **只串流單一分頁**，不分享整個桌面，所以看不到別人的 Space。【驗證 S1】
+- **只串流單一分頁**，不分享整個桌面，所以看不到別人的實例。【驗證 S1】
+- 首次設定：使用者可以在「我 → 瀏覽器」打開自己的實例，用同樣的遠端畫面預先登入常用網站。
 - 備援：管理員可以用 macOS「螢幕共享」透過 Tailscale 連上主機。只限管理員，因為會看到整個桌面。
 
-### 11.3 Linux
+### 11.6 S1 不成立時
+
+| 不成立的項目 | 退路 |
+|---|---|
+| 無法同時開多個實例，或無法指定資料目錄 | 只開一個實例、每人一個 profile，由 shim 鎖定 profile。隔離變弱，需要管理員明確同意才啟用；否則只有一位指定使用者能用帶登入的瀏覽 |
+| 無法把 `ego-browser` 指定連到某一個實例 | 同上 |
+| bot 的 JS 在 ego 那一側以主控台帳號執行、且能讀寫硬碟 | 帶登入的瀏覽只開放給一位指定使用者；其他人用不帶登入的實例 |
+| 以上任何一項導致多人帶登入瀏覽不可行 | 重新評估方案 A（自製瀏覽器為主），寫成 ADR |
+
+### 11.7 Linux
 
 無頭 Chromium，每人一個 `--user-data-dir`。由 alca-sessiond 的 Linux 版管理。提供一個與 `ego-browser` 介面相近的替代 skill。登入接手同樣用 CDP screencast。
 
@@ -862,7 +900,7 @@ bot（以 alca-<name> 執行）
 
 | # | 假設 | 驗證方法 | 不成立時的替代方案 |
 |---|---|---|---|
-| **S1** | ego lite 能從另一個系統帳號經 shim 操作；task space 能被強制鎖定在指定 profile；能對單一分頁做 CDP screencast 與輸入 | 兩個測試帳號、兩個 profile，嘗試用 bot 的 JS 跨 profile 讀 cookie | 見 §11.1 的三層退守 |
+| **S1** | ① ego lite 能同時開多個實例，各自指定資料目錄；② `ego-browser` 能被指定連到某一個實例；③ bot 寫的 JS 在 bot 自己的系統帳號底下執行（或至少碰不到硬碟上別人的資料目錄）；④ 能對單一分頁做 CDP screencast 與輸入；⑤ 每個實例的記憶體與冷啟動時間 | 兩個測試帳號、兩個實例：用 bot 的 JS 嘗試連到另一個實例、讀另一個資料目錄；量測 10 次開關 | 見 §11.6 |
 | **S2** | Apple container 能由 LaunchAgent 控制；冷啟動 ≤ 2 秒；APFS 複本能以 virtiofs 掛載；資源上限有效；銷毀乾淨 | 連續開關 100 次，量時間並檢查殘留 | 改用每次執行一個 macOS 原生沙盒（sandbox-exec）+ 臨時帳號，隔離較弱，但仍可擋檔案存取 |
 | **S3** | Claude Code 能雙向 stream-json、`--resume`、`--permission-prompt-tool`；訂閱 token 能以非互動方式取得並放進環境變數；每個系統帳號設定互不干擾；量測記憶體 | 兩個帳號同時跑、互相 resume | 訂閱登入改為由使用者在自己的 Mac 跑 `claude setup-token` 後貼上 |
 | **S4** | Codex app-server 在 `untrusted` 模式下會把指令送出核准請求；自訂 provider 能指向本機 Proxy；`--device-auth` 可遠端完成；thread 能續接 | 以契約測試錄下協定 | 改用 `codex exec --json`，每次回合一個程序（較慢，但介面穩定） |
@@ -936,9 +974,10 @@ bot（以 alca-<name> 執行）
 3. 每個問題寫入稽核 → 被查者的「存取紀錄」頁即時出現（若有開推播，也會收到通知）。
 
 ### F11 瀏覽器任務與登入接手
-1. 研究員呼叫 `ego-browser`（shim）→ alca-sessiond 取得呼叫者身分 → 在該使用者的 profile 建立 task space → 執行。
-2. 遇到登入牆 → `handOff()` → 推播「研究員需要你登入 xxx.com」。
-3. 使用者在手機點開 → 看到該分頁的遠端畫面 → 登入 → 按「交還給 bot」→ bot 繼續。
+1. 研究員呼叫 `ego-browser`（shim）→ alca-sessiond 取得呼叫者身分 → 該使用者的 ego lite 實例沒開就先啟動 → 只接到這個實例 → 建立 task space → 執行。
+2. 之後 10 分鐘沒有任何瀏覽器呼叫，該實例自動關閉。
+3. 遇到登入牆 → `handOff()` → 推播「研究員需要你登入 xxx.com」。
+4. 使用者在手機點開 → 看到該分頁的遠端畫面 → 登入 → 按「交還給 bot」→ bot 繼續。
 
 ### F12 預算用完
 1. Proxy 檢查後發現某成員本月已用 100% → 拒絕並回傳說明。
@@ -972,7 +1011,8 @@ bot（以 alca-<name> 執行）
 | 沙盒殘留 | alca-sessiond 每 5 分鐘對帳 | 銷毀資料庫裡沒有對應執行的容器 |
 | 磁碟快滿 | 剩餘 < 10% | 推播給管理員；暫停新的沙盒；提早清理執行紀錄 |
 | SQLite 損毀 | 啟動時做 integrity check | 停止服務，在伺服器 App 引導從最近的備份還原 |
-| ego lite 沒開或當掉 | shim 連不到 | alca-sessiond 嘗試重新啟動 ego lite；仍失敗就讓 bot 看到「瀏覽器暫時無法使用」 |
+| 某人的 ego lite 實例當掉 | shim 連不到 | alca-sessiond 重新啟動該實例一次；仍失敗就讓 bot 看到「瀏覽器暫時無法使用」；不影響其他人的實例 |
+| 瀏覽器實例數已達上限 | alca-sessiond | 關閉最久沒用的實例；都在使用中就排隊，bot 看到「等待瀏覽器」 |
 | 主機斷電 | — | 開機自動登入 → 服務自動啟動 → F14 |
 | tailnet 斷線 | tsnet 狀態 | 伺服器 App 顯示紅燈；客戶端顯示離線（唯讀） |
 
@@ -993,7 +1033,7 @@ bot（以 alca-<name> 執行）
 | bot 被網頁、文件裡的 prompt injection 操縱，試圖外洩別人的資料 | 系統帳號隔離（讀不到）；跨人只能走 `team.ask`（只含團隊可見內容）或 `files.request`（需要人類同意）；可見度與授權只能由人類操作 |
 | bot 被操縱去做對外動作 | R3 需要人類核准；攔截點在 Proxy 與 Broker，不依賴引擎 |
 | bot 執行惡意程式 | R2 一律進沙盒；沙盒只掛複本；寫回時檢查 |
-| 透過瀏覽器 cookie 跨人 | 每人一個 profile；shim 強制鎖定【驗證 S1】 |
+| 透過瀏覽器 cookie 跨人 | 每人一個獨立的 ego lite 實例與資料目錄；shim 只接到呼叫者自己的實例；bots 讀不到任何資料目錄【驗證 S1】 |
 | 偷到裝置 token | token 綁定 tailnet 節點；可撤銷；只在 tailnet 內可達 |
 | 引擎程序讀到 API key | 引擎只拿到 run token；真 key 只存在 Vault 與 Proxy 的記憶體中 |
 | 管理員濫用 | 管理員可以讀取，但無法隱藏：稽核雜湊串鏈，且被查者即時可見 |
