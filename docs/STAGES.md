@@ -18,13 +18,16 @@ archcheck 讀上面這一行。只有「換到下一個階段」一節說的 PR 
 | 階段 | 這個階段實作的模組與範圍 |
 |---|---|
 | **M0** | `spikes/` 下的驗證程式。不建 `server/`、`web/`、`apps/` |
-| **M1** | L1：store（連線、交易、遷移）、bus、vault、host（`Spawner`、`Platform`）。L2：identity；messaging（一對一房間、訊息、序號、已讀、搜尋）；orchestrator（runs、排隊、併發、啟動與續跑）；engine（Claude Code、Codex 兩個轉接器）；contextpack（主 bot 的指令檔與輸入）；bots（每人一個主 bot）；files（家目錄配置與工作區）；credentials（本人的 Claude 訂閱、ChatGPT 訂閱登入）；policy（R0 放行與核准的生命週期，其他等級一律要求核准）。L3：gateway；mcp（Claude Code 的權限工具）。系統：server、web-ui（含 PWA） |
-| **M2** | bots（其餘部分）；messaging（群組、@ 解析）；orchestrator（分派任務 tasks、chains、迴圈防護）；files（其餘部分）；contextpack（專職 bot、memory.md）；mcp（alca 平台工具的搜尋、說明、呼叫）；scheduler；`skills/` |
-| **M3** | host（`Accounts`）與 `cmd/alca-helper`；audit；governance；credentials（其餘部分：API key、Composio key 的登記）；llmproxy；gateway 與 web-ui 的管理頁 |
-| **M4** | sharing；notify；contextpack（guest 模式） |
-| **M5** | connectors；browser 與 `cmd/ego-browser-shim`；sandbox 與 `sandbox/` 映像；host（`Session`、容器）與 `cmd/alca-sessiond`；policy（全部分類器）；mcp（Composio 轉接） |
+| **M1** | store、bus、host（手動配置專用帳號，只做工作區檢查與啟停）；identity（單人、瀏覽器登入與撤銷）；messaging（一個 DM 的歷史、序號、去重）；bots（固定 bot）；orchestrator（單 worker、run 生命週期、補查、取消／手動續跑）；engine、credentials（只接 M0 選出的一個引擎，以主機手動登入）；contextpack、files（固定唯讀工作區或輸入包）；gateway＋手機 Web UI。其他工具不開。不做離線 PWA、FTS、已讀、通用核准或新增 root 服務。 |
+| **M1P** | identity、host、credentials（第二位成員、獨立帳號和工作區，手動佈建）；sharing（由檔案擁有者送出的一次性小檔、副本、請求狀態）；audit（此試點所需的最小稽核）；orchestrator（依請求終態可靠喚醒）；gateway＋UI（請求、核准、收件匣）。不開管理員直讀或長期授權。 |
+| **M2** | bots（其餘部分）；messaging（群組、@ 解析、已讀、FTS）；orchestrator（多 worker、分派任務 tasks、chains、迴圈防護）；files（其餘部分）；contextpack（專職 bot、memory.md）；mcp（alca 平台工具的搜尋、說明、呼叫）；`skills/` |
+| **M3** | host（`Accounts`）與 `cmd/alca-helper`；audit（其餘部分）；vault；governance；credentials（其餘部分：API key、Composio key 的登記）；llmproxy；gateway 與 web-ui 的管理頁 |
+| **M4** | sharing（其餘部分）；notify；contextpack（guest 模式） |
+| **M5** | connectors；browser 與 `cmd/ego-browser-shim`；sandbox 與 `sandbox/` 映像；host（`Session`、容器）與 `cmd/alca-sessiond`；policy（通用核准與分類器）；mcp（Composio 轉接） |
 | **M6** | control；store（備份）；系統：macos-app、macos-server-app（安裝精靈、備份、升級） |
 | **M7** | host 的 Linux 實作；browser 的無頭 Chromium 實作 |
+
+第二引擎、配對 UI、安裝式或離線 PWA 沒有隱含在 M1。若試點證明其中一項必要，另行更新階段表與相應的真機驗收。排程在有具體使用場景時才加入。
 
 ## 後面階段的模組：只留 stub
 
@@ -55,4 +58,5 @@ archcheck 讀上面這一行。只有「換到下一個階段」一節說的 PR 
 
 ## 換到下一個階段
 - 換階段的 PR 只改「目前階段」這一行，並附上全部判準 PASS 的 verify-host 報告。
+- 試點順序為 M0 → M1 → M1P → M2。M1 與 M1P 的具體不做事項和測試見 [LEAN-PILOT](./LEAN-PILOT.md)。後面階段的功能先以 GOALS 的過關條件決定是否要做。
 - 這個 PR 由使用者審查合併：`.github/CODEOWNERS` 把 `docs/STAGES.md` 指給使用者，main 分支開啟「需要 code owner 審查」。agent 不自己改「目前階段」。
