@@ -1,0 +1,64 @@
+# credentials
+
+> 層：L2 ｜ 層次：2 ｜ 套件：`server/internal/domain/credentials`
+> 匯入：identity ｜ 被誰使用：engine、connectors、llmproxy、gateway
+
+## 職責
+登記與取用所有憑證：個人的 Claude / ChatGPT 訂閱登入、個人與團隊的 API key、個人的 Composio key。負責訂閱登入流程，並在執行時把正確的憑證交給 engine 或 llmproxy。
+
+## 擁有的資料
+```
+credentials(id, owner[org|user], user_id, kind, label, vault_ref, status[active|expired|error],
+            created_at, last_used_at, last_checked_at)
+```
+`kind`：`claude_sub`、`chatgpt_sub`、`anthropic_api`、`openai_api`、`openrouter_api`、`openai_compatible_api`、`composio`。
+機密本身存在 vault。ChatGPT 訂閱的登入資料存在該成員的 `CODEX_HOME/auth.json`，表中記錄其狀態。
+
+## 提供的操作
+```go
+AddAPIKey(ctx, by Principal, owner Owner, kind, label string, secret []byte) (CredentialID, error)
+StartSubscriptionLogin(ctx, by Principal, kind) (LoginSession, error)   // 回傳網址、代碼
+CompleteSubscriptionLogin(ctx, by Principal, sessionID, code string) error
+Remove(ctx, by Principal, id) error
+List(ctx, p Principal) ([]Credential, error)                            // 不含機密
+Available(ctx, userID) ([]Available, error)                             // 給 engine.Plan
+ResolveForRun(ctx, runID, source Source) (Material, error)              // 給 engine：訂閱 token 或代理設定
+ResolveForProxy(ctx, credentialID) (Secret, error)                      // 給 llmproxy、connectors
+Check(ctx, id) (Status, error)                                          // 驗證是否仍有效
+```
+
+## 事件
+- 發出：`credential.added`、`credential.removed`、`credential.status_changed`
+- 訂閱：—
+
+## 運作方式
+
+### 訂閱登入
+| 種類 | 流程 |
+|---|---|
+| ChatGPT 訂閱 | 以成員帳號執行 `codex login --device-auth`，把網址與代碼送到客戶端；使用者在任何瀏覽器授權；`auth.json` 寫入成員的 `CODEX_HOME` |
+| Claude 訂閱 | 以成員帳號在虛擬終端執行 `claude setup-token`，把授權網址送到客戶端；使用者授權後貼回代碼；取得的 token 存入 vault【M0 S3 驗證】 |
+
+### API key
+- 從客戶端的安全輸入欄位送來，直接存入 vault；回傳的列表只顯示 label 與末四碼。
+- 團隊 API key 由管理員新增（`owner=org`），哪些人能用由 governance 決定。
+
+### 交給執行的方式
+| 憑證 | 交付 |
+|---|---|
+| Claude 訂閱 | 執行時放進 `CLAUDE_CODE_OAUTH_TOKEN` 環境變數 |
+| ChatGPT 訂閱 | Codex 讀取成員自己的 `auth.json` |
+| 所有 API key | 引擎拿到 llmproxy 的位址與 run token；llmproxy 轉發時用 `ResolveForProxy` 換上真正的 key |
+| Composio | connectors 轉接時用 `ResolveForProxy` 注入 |
+
+### 狀態
+- 引擎回報認證錯誤時，engine 呼叫 `Check` 並更新狀態；狀態變成 `expired` 時通知擁有者重新登入。
+- 每日檢查一次 API key 是否有效。
+
+## 擴充點
+- 新的供應商：加一種 `kind`，並在 llmproxy 的供應商表與 engine 的 Plan 表各加一列。
+
+## 驗收重點
+- 機密不出現在 API 回應、log、引擎設定檔（`auth.json` 除外，屬於成員自己）。
+- 兩種訂閱登入流程可以從手機完成。
+- 憑證過期時使用者在 1 分鐘內收到通知。

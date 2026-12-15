@@ -1,0 +1,72 @@
+# governance
+
+> 層：L2 ｜ 層次：1 ｜ 套件：`server/internal/domain/governance`
+> 匯入：L1 ｜ 被誰使用：engine、policy、orchestrator、sandbox、browser、sharing、contextpack、llmproxy、gateway
+
+## 職責
+團隊與個人的政策（能用哪些憑證來源與模型、功能開關、併發與配額）、預算、用量紀錄與報表。管理員在這裡控管每個人。
+
+## 擁有的資料
+```
+policies(scope[org|user], user_id, json, updated_by, updated_at)
+usage(day, user_id, bot_id, credential_source, model, purpose[normal|guest|admin_query],
+      tokens_in, tokens_out, cost_usd, runs, run_seconds)
+prices(provider, model, input_per_mtok, output_per_mtok, cached_per_mtok, updated_at)
+```
+
+## 提供的操作
+```go
+Effective(ctx, userID) (Policy, error)                 // 團隊預設 + 個人覆寫合併後的結果
+SetOrg / SetUser(ctx, admin Principal, patch) error
+CheckBudget(ctx, userID, estimate Cost) (BudgetState, error)   // ok | warn | blocked
+RecordUsage(ctx, UsageRecord) error
+Report(ctx, admin Principal, filter) (Report, error)
+MyUsage(ctx, p Principal, period) (Report, error)
+Prices: List / Set
+```
+
+## 事件
+- 發出：`policy.changed`、`budget.threshold`（80% 與 100%）
+- 訂閱：—
+
+## 運作方式
+
+### 政策內容
+```json
+{
+  "allowed_sources": ["own_claude_sub", "own_chatgpt_sub", "own_api", "org_api"],
+  "allowed_models": ["claude-*", "gpt-*"],
+  "monthly_budget_usd": 50,
+  "chain_budget_usd": 2,
+  "max_concurrent_runs": 2,
+  "daily_subscription_run_hours": null,
+  "features": { "sandbox": true, "browser": true, "composio": true, "guest_qa": true },
+  "guest_qa_daily_quota": 20,
+  "run_limits": { "max_minutes": 30, "max_tool_calls": 200 },
+  "loop_guard": { "max_hops": 8, "max_runs": 20, "max_ping_pong": 3 },
+  "retention": { "run_logs_days": 30 }
+}
+```
+- 團隊層級（`scope=org`）是預設；個人層級只存要覆寫的欄位。`Effective` 合併兩者。
+- 全域上限（同時執行 6 個、同時瀏覽器實例 3 個）放在 `alca.toml`，屬於主機容量設定。
+
+### 預算
+- 只計算 API 模式的花費（經 llmproxy 的呼叫）。
+- llmproxy 在每次轉發前呼叫 `CheckBudget`：
+  - < 80%：ok；
+  - 80%–100%：warn（第一次跨過時發 `budget.threshold`）；
+  - ≥ 100%：blocked。
+- 訂閱模式記錄執行次數與執行時間；管理員可以用 `daily_subscription_run_hours` 設上限。
+- 費用 = tokens × `prices` 表的單價；價格表由管理員在 UI 維護。
+
+### 用量
+- `RecordUsage` 由 llmproxy（API）與 orchestrator（執行次數、時間、訂閱模式）呼叫，以「日 × 使用者 × bot × 來源 × 模型 × 用途」累加。
+
+## 擴充點
+- 新的政策欄位：加進 JSON 結構與 UI 表單，在使用它的模組讀 `Effective`。
+- 部門或小組層級：在 scope 加一層。
+
+## 驗收重點
+- 合併規則有測試（個人覆寫只影響指定欄位）。
+- 預算跨越 80% 與 100% 時各只通知一次。
+- 政策更新立即生效，不需重啟。

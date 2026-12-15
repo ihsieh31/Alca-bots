@@ -1,0 +1,147 @@
+# 基礎層（L1）
+
+> 套件：`server/internal/foundation/<name>`
+> 基礎層提供與業務無關的能力，被領域層與邊界層使用。基礎層的模組彼此獨立，只匯入標準函式庫與少量第三方套件。
+
+---
+
+## store
+
+**職責**：提供 SQLite 連線、交易、遷移與備份。
+
+**運作方式**
+- 一個資料庫檔 `ALCA_DATA/db/alca.sqlite`，WAL 模式。
+- **單一寫入協程**：所有寫入排進同一個佇列依序執行；讀取用連線池並行。這讓 SQLite 在多模組同時寫入時保持穩定，也讓寫入延遲可預測。
+- **遷移**：每個領域模組在自己的套件內放 `schema/NNN_<描述>.sql`，表名以模組名為前綴（例如 `messaging_messages`）。store 啟動時依「模組層次 → 檔名序號」執行尚未執行的遷移，紀錄在 `store_migrations`。
+- **交易**：提供 `Tx(ctx, func(tx) error)`。跨模組的一致性用事件與冪等處理達成，交易範圍保持在單一模組內。
+- **備份**：用 SQLite online backup API 產生一致的快照，供 control 的備份流程使用。
+- **完整性**：啟動時執行 `PRAGMA quick_check`；失敗時回報 control，由 Server App 引導還原。
+
+**提供的操作**
+```go
+Open(path string, opts Options) (*DB, error)
+(*DB) Read(ctx) *sql.DB                 // 讀取連線池
+(*DB) Write(ctx, fn func(*sql.Tx) error) error  // 排入單一寫入協程
+(*DB) Migrate(ctx, sets []MigrationSet) error
+(*DB) Backup(ctx, dst string) error
+```
+
+**驗收重點**：同時 50 個寫入不出現 `SQLITE_BUSY`；遷移可重跑；備份檔可直接開啟。
+
+---
+
+## bus
+
+**職責**：行程內的型別化事件匯流排，讓模組在「某件事發生後」各自反應。
+
+**運作方式**
+- 事件型別定義在 [contracts/events.md](../contracts/events.md)，對應 Go 型別放在 `bus/events.go`。
+- 發佈是非阻塞的：每個訂閱者有自己的有界佇列與處理協程，一個慢的訂閱者只影響自己。
+- 佇列滿時記錄警告並丟棄最舊的事件；需要可靠性的狀態都存在發出者的資料表，訂閱者可以從表裡補查。
+- 事件帶 `id`、`ts`、`user_ids`（相關使用者，供 gateway 分流）。
+
+**提供的操作**
+```go
+Publish(ctx, ev Event)
+Subscribe(name string, types []EventType, handler func(ctx, Event), opts SubOptions) Unsubscribe
+```
+
+**驗收重點**：慢訂閱者不拖慢發佈者；關閉時把佇列中的事件處理完（有逾時）。
+
+---
+
+## audit
+
+**職責**：只增不改、雜湊串鏈的稽核紀錄。凡是跨人存取、管理員查詢、授權變更、沙盒寫回、對外動作、政策與憑證變更、裝置配對與撤銷，都寫一筆。
+
+**擁有的資料**
+```
+audit_log(id, ts, actor_kind[user|bot|system], actor_user_id, actor_bot_id, action,
+          target_user_id, target_ref, detail_json, prev_hash, hash)
+```
+
+**運作方式**
+- `hash = SHA-256(prev_hash || 本列內容的正規化 JSON)`。`Verify` 從頭重算，可偵測任何竄改。
+- 寫入走 store 的單一寫入協程，保證順序。
+- 每次寫入發出 `audit.appended`，gateway 推給 `target_user_id` 的裝置，讓被查者即時看到。
+
+**提供的操作**
+```go
+Append(ctx, Entry) error
+ListByTarget(ctx, userID, cursor) ([]Entry, Cursor, error)
+ListAll(ctx, filter, cursor) ([]Entry, Cursor, error)   // 管理員
+Verify(ctx) (ok bool, firstBadID int64, err error)
+```
+
+**驗收重點**：修改任何一列後 `Verify` 能指出位置；每種需要稽核的動作都有對應的測試。
+
+---
+
+## vault
+
+**職責**：機密的加密保存與讀取：API key、訂閱 token、Composio key、VAPID 私鑰、tsnet 狀態金鑰。
+
+**運作方式**
+- 每筆機密一個檔案 `ALCA_DATA/vault/<id>.bin`，以 XChaCha20-Poly1305 加密。
+- 主金鑰：macOS 存在系統 Keychain（只有 `_alca` 可讀）；Linux 存在 root 擁有、`_alca` 可讀的 0400 檔案。
+- 解密後的內容只存在記憶體中，用完即清除；log 與錯誤訊息中以 `vault:<id>` 代稱。
+
+**提供的操作**
+```go
+Put(ctx, kind string, plaintext []byte) (Ref, error)
+Get(ctx, Ref) (Secret, error)        // Secret 有 Use(func([]byte)) 與 Zero()
+Delete(ctx, Ref) error
+Rotate(ctx) error                     // 更換主金鑰並重新加密
+```
+
+**驗收重點**：資料目錄被複製走也無法解密；log 中搜不到任何機密原文。
+
+---
+
+## host
+
+**職責**：把作業系統能力包成介面，讓領域層與平台無關。macOS 與 Linux 各一份實作。
+
+**提供的介面**
+
+```go
+type Accounts interface {               // 實作：透過 alca-helper
+    CreateUser(ctx, name string) (UnixUser, error)
+    DeleteUser(ctx, name string) error
+    SetACL(ctx, path string, acl ACL) error
+}
+
+type Spawner interface {                // 實作：透過 alca-helper
+    Spawn(ctx, SpawnSpec) (Process, error)   // 以指定帳號啟動，取回 stdio
+}
+
+type FS interface {                     // 實作：直接系統呼叫
+    Clone(ctx, src, dst string) error        // APFS clonefile / Linux reflink / 一般複製
+    DiskUsage(ctx, path string) (Usage, error)
+}
+
+type Session interface {                // 實作：透過 alca-sessiond
+    // 沙盒
+    ContainerCreate(ctx, ContainerSpec) (ContainerID, error)
+    ContainerExec(ctx, id, ExecSpec) (ExecResult, error)
+    ContainerDestroy(ctx, id) error
+    ContainerList(ctx) ([]ContainerInfo, error)
+    // 瀏覽器
+    BrowserStart(ctx, BrowserSpec) (BrowserEndpoint, error)
+    BrowserStop(ctx, userKey string) error
+    BrowserScreencast(ctx, userKey, tabID string) (FrameStream, InputSink, error)
+}
+
+type Platform interface {
+    Info() PlatformInfo                      // OS、版本、架構、記憶體
+}
+```
+
+**運作方式**
+- `Accounts`、`Spawner` 經由 unix socket 呼叫 alca-helper，格式見 [contracts/rpc.md](../contracts/rpc.md#alca-helper)。
+- `Session` 經由 unix socket 呼叫 alca-sessiond，格式見 [contracts/rpc.md](../contracts/rpc.md#alca-sessiond)。
+- 每個介面都有記憶體內的假實作（`hosttest`），讓領域模組的測試不需要真的建帳號或開容器。
+
+**擴充點**：新的作業系統或新的容器／瀏覽器技術，就是在這裡多一份實作。
+
+**驗收重點**：macOS 與 Linux 實作通過同一組介面測試；假實作與真實作通過同一組契約測試。
