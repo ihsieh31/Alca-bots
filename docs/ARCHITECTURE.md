@@ -13,8 +13,8 @@ Alca-bots 由 6 個系統組成，每個系統可以獨立建置、測試、發�
 | 系統 | 是什麼 | 跑在哪 | 文件 |
 |---|---|---|---|
 | **Server** | `alcad` 主程式 + `alca-helper`（root 小幫手）+ `alca-sessiond`（桌面工作階段代理）+ `ego-browser` shim | 伺服器主機 | [systems/server.md](./systems/server.md) |
-| **Web UI** | 一份網頁介面，同時是手機 PWA 與 Mac App 的畫面 | 使用者裝置 | [systems/web-ui.md](./systems/web-ui.md) |
-| **Mac App**（Alca.app） | Swift 外殼，載入 Web UI，補上原生能力 | 使用者的 Mac | [systems/macos-app.md](./systems/macos-app.md) |
+| **Web UI** | 一份網頁介面：成員在手機與 Mac 上用的 PWA，也是伺服器上 Mac App 的畫面 | 使用者裝置 | [systems/web-ui.md](./systems/web-ui.md) |
+| **Mac App**（Alca.app） | Swift 外殼，載入 Web UI，補上原生能力；本機建置、不公證（[D19](./DECISIONS.md)） | 伺服器主機（只裝在這台） | [systems/macos-app.md](./systems/macos-app.md) |
 | **Server App**（Alca Server.app） | 選單列 App：安裝、啟動、更新、監控 Server | 伺服器主機 | [systems/macos-server-app.md](./systems/macos-server-app.md) |
 | **Sandbox Image** | 沙盒容器的基礎映像 | 伺服器主機（容器內） | [modules/sandbox.md](./modules/sandbox.md) |
 | **Platform Skills** | 平台提供給 bots 的 skills，例如平台使用說明 | 伺服器主機（唯讀目錄） | [modules/contextpack.md](./modules/contextpack.md) |
@@ -22,7 +22,7 @@ Alca-bots 由 6 個系統組成，每個系統可以獨立建置、測試、發�
 ```
  使用者裝置（各自在 tailnet 內）                     伺服器主機（Mac mini，自動登入）
  ┌──────────────────────┐                   ┌──────────────────────────────────────────────┐
- │ Mac App = 外殼+Web UI │◄──HTTPS/WSS──┐     │ alcad                                         │
+ │ Mac 網頁 App = Web UI │◄──HTTPS/WSS──┐     │ alcad                                         │
  └──────────────────────┘              │     │  邊界層  gateway │ mcp │ llmproxy │ control    │
  ┌──────────────────────┐              ├────►│  領域層  16 個模組（§4）                        │
  │ 手機 PWA = Web UI     │◄──HTTPS/WSS──┘     │  基礎層  store │ bus │ audit │ vault │ host    │
@@ -308,8 +308,8 @@ Alca-bots/
 │   ├── internal/domain/         16 個領域模組，一個模組一個套件
 │   ├── internal/edge/           gateway, mcp, llmproxy, control
 │   └── pkg/protocol/            對外契約型別（產生 TS）
-├── web/                         Web UI（PWA 與 Mac App 共用）
-├── apps/macos/Alca/             Mac App
+├── web/                         Web UI（PWA 與伺服器上的 Mac App 共用）
+├── apps/macos/Alca/             Mac App（只在伺服器主機）
 ├── apps/macos/AlcaServer/       Server App
 ├── sandbox/                     沙盒映像定義
 ├── skills/                      平台 skills

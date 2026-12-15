@@ -1,9 +1,9 @@
 # 系統：Web UI
 
-> 程式碼：`web/`　產出：PWA（由 gateway 提供）與 Mac App 內附的同一份建置
+> 程式碼：`web/`　產出：PWA（由 gateway 提供）與伺服器主機上 Mac App 內附的同一份建置
 
 ## 職責
-所有使用者介面。同一份程式在手機上是 PWA，在 Mac 上被 Alca.app 載入。
+所有使用者介面，也是成員唯一的入口（[D19](../DECISIONS.md)）。同一份程式在手機和成員的 Mac 上是 PWA，在伺服器主機上被 Alca.app 載入。
 
 ## 技術
 Preact + Signals + Vite；CSS 用原生 CSS 變數與少量工具類；圖示用內嵌 SVG。
@@ -44,7 +44,7 @@ web/src/
 - **快取**：IndexedDB 存最近 30 天的訊息與房間列表，上限 200MB，依最後使用時間清除；離線時從快取顯示，輸入框停用並顯示「離線」。
 
 ## 版面
-桌面（Mac App、寬螢幕 PWA）：
+桌面（Mac 的網頁 App、寬螢幕 PWA、伺服器上的 Mac App）：
 
 ```
 ┌────────────┬──────────────────────────────────────┬──────────────────┐
@@ -69,12 +69,14 @@ web/src/
 ## PWA
 - `manifest.webmanifest`：名稱、圖示、`display: standalone`。
 - Service Worker：快取 App 殼（版本化）；處理 Web Push，點擊通知開啟對應頁面（收件匣、房間、接手畫面）。
-- iOS：引導使用者「加入主畫面」後才開放推播設定。
+- iOS：引導使用者「加入主畫面」後才開放推播設定（iOS 16.4 以上）。
+- macOS：引導使用者在 Safari 用「檔案 > 加入 Dock」（macOS 14 以上），並在網頁 App 裡、而不是在 Safari 裡允許通知，Dock 圖示才會顯示未讀數。Safari 16 以上的一般分頁也能收 Web Push，作為不加入 Dock 時的退路。Chrome、Edge 也可以把網址安裝成 App。
+- 網頁版沒有 Mac App 的選單列圖示、全域快捷鍵與關窗後常駐；推播與未讀數照常。
 - 首次開啟：輸入伺服器網址與配對碼。
 
 ## 建置
 - `make web`：產出 `web/dist/`。
-- gateway 以 `embed` 內含 `web/dist/` 提供 PWA；Mac App 建置時複製同一份 `web/dist/` 進 App bundle。
+- gateway 以 `embed` 內含 `web/dist/` 提供 PWA；伺服器主機上的 Mac App 建置時複製同一份 `web/dist/` 進 App bundle。
 
 ## 驗收重點
 - 效能預算在 CI 以 bundle 大小檢查。

@@ -8,7 +8,7 @@
 | **S2 沙盒** | Apple container 可由 LaunchAgent 控制；冷啟動 ≤ 2 秒；APFS 複本可掛載；資源上限有效；銷毀乾淨 | 連續開關 100 次，量時間、檢查殘留 | 照 [modules/sandbox.md](./modules/sandbox.md) 實作 | 改用 macOS `sandbox-exec` 設定檔 + 臨時帳號，隔離較弱但可限制檔案存取 |
 | **S3 Claude Code** | 雙向 stream-json、`--resume`、`--permission-prompt-tool` 可用；訂閱 token 可非互動取得並以環境變數提供；多個系統帳號設定互不影響；量測記憶體 | 兩個帳號同時執行並互相續接 | 照 [modules/engine.md](./modules/engine.md) 實作 | 訂閱 token 改由使用者在自己的 Mac 執行 `claude setup-token` 後貼上 |
 | **S4 Codex** | app-server 在 `untrusted` 模式送出核准請求；`--device-auth` 可遠端完成；thread 可續接；量測記憶體 | 錄製協定訊息，建立契約測試 | 照 engine 文件實作 | 改用 `codex exec --json`，每回合一個程序 |
-| **S5 網路與推播** | tsnet 在 Mac 上穩定；iOS 主畫面 PWA 可從 `*.ts.net` 訂閱 Web Push；跨 tailnet 節點分享可行 | 實機測試 | 照 gateway、notify 文件實作 | 改用主機的 Tailscale App + `tailscale serve` |
+| **S5 網路與推播** | tsnet 在 Mac 上穩定；iOS 主畫面 PWA 與 macOS Safari「加入 Dock」的網頁 App 可從 `*.ts.net` 訂閱 Web Push，網頁 App 關閉時也收得到；跨 tailnet 節點分享可行 | 實機測試 | 照 gateway、notify 文件實作 | 改用主機的 Tailscale App + `tailscale serve` |
 | **S6 Composio** | Composio MCP 可經本機轉接並注入金鑰；可由中繼資料判斷讀寫 | 實測 10 個常用 toolkit | 照 connectors、mcp 文件實作 | 判斷不出的工具一律視為寫入（R3） |
 
 ## 延後驗證
