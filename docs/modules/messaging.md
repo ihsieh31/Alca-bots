@@ -1,0 +1,67 @@
+# messaging
+
+> 層：L2 ｜ 層次：4 ｜ 套件：`server/internal/domain/messaging`
+> 匯入：identity、bots ｜ 被誰使用：orchestrator、contextpack、sharing、gateway、mcp
+
+## 職責
+房間與訊息：建立房間、管理成員、寫入訊息並給予房間內序號、解析 @、全文搜尋、已讀標記、卡片訊息的更新。
+
+## 擁有的資料
+```
+rooms(id, owner_id, kind[dm|group|task|guest|admin_query], title, lead_bot_id, parent_room_id,
+      task_id, created_at, archived_at)
+room_members(room_id, member_kind[user|bot], member_id, joined_at)
+messages(id, room_id, seq, client_id, author_kind[user|bot|system], author_id, kind[text|tool|card|file|system],
+         body_json, mentions_json, run_id, chain_id, created_at, edited_at)      -- UNIQUE(room_id, seq)
+messages_fts(body)                                                             -- FTS5
+read_marks(room_id, user_id, last_read_seq)
+```
+
+## 提供的操作
+```go
+CreateRoom(ctx, by Principal, spec RoomSpec) (Room, error)
+AddMember / RemoveMember(ctx, by Principal, roomID, member) error
+Post(ctx, by Principal, roomID, msg NewMessage) (Message, error)    // 以 client_id 冪等
+UpdateCard(ctx, messageID, card CardState) error                     // 核准卡片、任務卡片狀態更新
+History(ctx, by Principal, roomID, before Seq, limit int) ([]Message, error)
+Since(ctx, roomID, after Seq, limit int) ([]Message, error)          // 給 contextpack
+Search(ctx, by Principal, query string, scope SearchScope) ([]Hit, error)
+MarkRead(ctx, by Principal, roomID, seq) error
+ListRooms(ctx, by Principal) ([]RoomSummary, error)                  // 含未讀數
+```
+
+## 事件
+- 發出：`message.created`、`message.updated`、`room.created`、`room.updated`
+- 訂閱：—
+
+## 運作方式
+
+**房間種類**
+
+| 種類 | 成員 | 用途 | 看得到的人 |
+|---|---|---|---|
+| `dm` | 本人 + 1 個自己的 bot | 一對一對話 | 本人；管理員經 admin.read |
+| `group` | 本人 + 多個自己的 bots | 群組協作 | 同上 |
+| `task` | 主 bot + 被分派的 bot | 分派任務的工作串，掛在上層房間下 | 同上 |
+| `guest` | 提問者 + 對方主 bot（訪客模式） | 跨人問答紀錄 | 提問者與被問者 |
+| `admin_query` | 管理員 + 被查者的 bot | 管理員查詢紀錄 | 管理員與被查者 |
+
+**序號**：每個房間有自己遞增的 `seq`，在寫入交易中產生。寫入成功才回傳，客戶端以 `client_id` 對應樂觀顯示的訊息。
+
+**@ 解析**：`Post` 時解析 `@名稱`，比對房間內的 bot 成員，結果存進 `mentions_json`（bot id 陣列）。orchestrator 讀這個欄位決定觸發誰，不必自己解析文字。
+
+**負責 bot**：每個 group 房間有 `lead_bot_id`（預設是主 bot）。人類訊息沒有 @ 任何 bot 時，由負責 bot 回應。
+
+**卡片訊息**：`kind=card` 的訊息承載核准、存取請求、任務結果、系統提示（例如「鏈已暫停」）。卡片狀態改變時用 `UpdateCard` 更新同一則訊息，並發出 `message.updated`。
+
+**串流中的訊息**：bot 回覆的串流文字不逐字寫入資料庫；串流期間由 gateway 直接推送 `run.event`，回合結束時 orchestrator 用 `Post` 寫入最終文字。工具呼叫在回合結束時寫成可折疊的 `tool` 訊息（輸入與輸出摘要）。
+
+## 擴充點
+- 之後的跨人群組房間：新增一種房間種類，成員可以來自不同使用者，搭配 sharing 的規則。
+- 表情回應、討論串、釘選：在 messages 加欄位或新表。
+
+## 驗收重點
+- 同一房間並發寫入時序號連續、不重複。
+- 重送相同 `client_id` 不會產生重複訊息。
+- 搜尋只回傳呼叫者看得到的房間。
+- 1 萬則訊息的房間，載入最新 50 則 ≤ 20ms。

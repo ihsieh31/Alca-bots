@@ -1,0 +1,35 @@
+# control
+
+> 層：L3 邊界層 ｜ 套件：`server/internal/edge/control`
+> 匯入：L2 模組（只呼叫公開介面）、L1 ｜ 對外：`ALCA_DATA/run/control.sock`
+
+## 職責
+Server App 與 alcad 之間的本機控制介面：首次設定、健康狀態與指標、log、備份與還原、升級協調。
+
+## 提供的操作
+格式見 [contracts/rpc.md](../contracts/rpc.md#control)。
+```
+bootstrap.status / bootstrap.tailnet_login / bootstrap.create_owner   首次設定
+health                                                                 各元件狀態
+metrics                                                                記憶體、CPU、執行數、沙盒數、瀏覽器實例數、佇列
+logs.tail(module?, level?)                                             即時 log
+backup.now / backup.list / backup.restore(id)                          備份與還原
+upgrade.prepare / upgrade.commit                                       升級前排空執行、升級後檢查
+config.get / config.set                                                alca.toml 的可調項目
+```
+
+## 運作方式
+- socket 權限：群組 `admin`（macOS 管理員）可連，對端以 `getpeereid` 確認。
+- **首次設定**：
+  1. tsnet 登入：回傳 Tailscale 登入網址；
+  2. 建立擁有者帳號：呼叫 `identity.CreateUser` 並 `IssuePairCode(invite)`，把邀請碼回給 Server App 顯示。
+- **備份**：
+  - store 的一致性快照；
+  - 家目錄與 browser 資料目錄的增量複製到設定的目的地；
+  - 每日 03:30 自動執行，保留 7 份。
+- **還原**：停止接受新執行 → 還原資料庫與檔案 → 重新啟動。
+- **升級**：`prepare` 停止接受新執行並等待執行中的回合結束（最多 10 分鐘，之後標為 interrupted）→ Server App 換檔 → `commit` 做健康檢查。
+
+## 驗收重點
+- 從零安裝到第一台裝置配對完成 ≤ 15 分鐘（GOALS M6）。
+- 備份檔可以在另一台主機還原並正常啟動。

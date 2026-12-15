@@ -1,0 +1,57 @@
+# files
+
+> 層：L2 ｜ 層次：2 ｜ 套件：`server/internal/domain/files`
+> 匯入：identity ｜ 被誰使用：bots、sandbox、sharing、contextpack、orchestrator、gateway、mcp
+
+## 職責
+管理每位使用者的家目錄配置與檔案操作：建立家目錄、解析邏輯路徑、讀寫與上傳下載、APFS 複製、投遞到 inbox、建立 git worktree、檔案索引。
+
+## 擁有的資料
+```
+file_index(user_id, path, size, mtime, sha256, area[workspace|library_private|library_team|inbox], indexed_at)
+```
+家目錄的檔案本身。配置是一份契約：[contracts/file-layout.md](../contracts/file-layout.md)。
+
+## 提供的操作
+```go
+EnsureHome(ctx, userID) error                         // 訂閱 user.created 時呼叫
+Resolve(ctx, userID, logical string) (HostPath, Area, error)
+List(ctx, p Principal, ownerID, path) ([]FileEntry, error)
+Open(ctx, p Principal, ownerID, path) (io.ReadCloser, error)
+Write(ctx, p Principal, ownerID, path, r io.Reader) error
+Upload(ctx, p Principal, dest, r io.Reader, size int64) (FileEntry, error)
+MoveToTeam / MoveToPrivate(ctx, owner Principal, path) error     // 能力 visibility.set
+Clone(ctx, srcUser, srcPath, dstDir string) error                // 給 sandbox、sharing
+Deliver(ctx, fromUser, toUser, requestID, paths []string) (string, error)
+PrepareGuestDir(ctx, ownerID) (dir string, cleanup func(), error)
+CreateWorktree(ctx, userID, repo, taskID string) (dir string, cleanup func(), error)
+```
+
+## 事件
+- 發出：`file.delivered`、`file.visibility_changed`
+- 訂閱：`user.created`（建立家目錄）
+
+## 需要注入的介面
+```go
+type Authorizer interface {        // sharing 實作
+    CanRead(ctx, p Principal, ownerID, path string) (bool, Reason)
+}
+```
+
+## 運作方式
+- **授權**：`List`、`Open` 在呼叫者不是擁有者時詢問 `Authorizer`；擁有者讀自己的檔案直接放行。
+- **路徑安全**：`Resolve` 正規化路徑、展開符號連結後，確認結果仍在擁有者的家目錄內。
+- **複製**：macOS 用 `clonefile`（瞬間完成、寫時複製、不佔額外空間）；Linux 用 reflink，不支援時退回一般複製。
+- **投遞**：`Deliver` 把檔案複製到收件者的 `inbox/<from>/<request_id>/`，檔案屬於收件者帳號、權限唯讀。
+- **檔案權限**：家目錄屬於 `alca-<name>`（0700），`_alca` 透過 ACL 讀寫，所以 alcad 能服務 UI 的檔案瀏覽，而成員之間互相讀不到。
+- **索引**：以 FSEvents（macOS）／inotify（Linux）增量更新 `file_index`，供 UI 列表、搜尋與 sharing 的團隊可見清單使用。
+- **大小**：上傳單檔 ≤ 100MB。
+
+## 擴充點
+- 可續傳的大檔上傳。
+- 版本紀錄：以 APFS 快照或 git 為 `library/` 做版本。
+
+## 驗收重點
+- 路徑穿越、符號連結、`..`、絕對路徑的測試全部解析回家目錄內或回傳錯誤。
+- clonefile 1GB 目錄 ≤ 1 秒。
+- 投遞的檔案在收件者帳號下可讀、不可寫。
