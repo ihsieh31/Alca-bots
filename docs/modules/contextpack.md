@@ -2,9 +2,10 @@
 
 > 層：L2 ｜ 層次：5 ｜ 套件：`server/internal/domain/contextpack`
 > 匯入：bots、messaging、files、governance ｜ 被誰使用：orchestrator
+> 注入的介面：`ToolCatalog`（mcp 實作）
 
 ## 職責
-為每次執行組裝「引擎要讀的東西」：工作目錄裡的指令檔（`AGENTS.md`、`CLAUDE.md`）、這次回合的輸入、附加的系統提示，以及平台 skills 的掛載。
+為每次執行組裝「引擎要讀的東西」：工作目錄裡的指令檔（`AGENTS.md`、`CLAUDE.md`）、這次回合的輸入、附加的系統提示，以及平台 skills 的掛載。並負責讓「每次請求都會帶的固定內容」維持在 [GOALS §8.6](../GOALS.md#86-每次請求的固定內容) 的預算內。
 
 ## 擁有的資料
 - 無資料表。
@@ -27,19 +28,45 @@ type Bundle struct {
     AppendPrompt     string
     Input            []InputPart
     SkillDirs        []string
+    FixedTokens      FixedTokens         // 各段固定內容的估算 token 數，供測試與 control 指標
+}
+
+EstimateTokens(text string) int          // 估算函式：CJK 字 1 token、其他每 4 字元 1 token；8k 上限與 §8.6 預算共用
+```
+
+## 需要注入的介面
+```go
+type ToolCatalog interface {             // mcp 實作，見 modules/mcp.md 的「工具目錄」
+    Catalog(ctx, run RunInfo, bot Bot) (string, error)
 }
 ```
 
 ## 運作方式
 
 ### 指令檔內容（依序）
-1. **平台規則**（約 1KB，範本）：你在 Alca 平台；用 alca 工具協作、分派、問人、申請檔案；R2 類操作用 `sandbox.exec`；需要人決定時用 `approval.ask`。
-2. **身分**：bot 名稱、主 bot 或專職、擁有者。
-3. **persona.md**。
-4. **USER.md**：擁有者的個人偏好（`library/private/USER.md`），所有 bots 共用。
-5. **TEAM.md**：團隊共通資訊，管理員維護。
-6. **memory.md**：bot 的記憶，上限 8KB。超過時保留前 8KB，並附一句提示請 bot 整理記憶。
-7. **房間資訊**：房間成員、可 @ 的 bots 與專長（來自 `bots.Directory`）。
+1. **平台規則**（範本，≤ 400 tokens）：你在 Alca 平台；協作、分派、問人、申請檔案都用平台工具；R2 類操作用 `sandbox.exec`；需要人決定時用 `approval.ask`。只寫規則，不寫工具的參數與用法（那些在工具說明裡，要用時才讀）。
+2. **工具目錄**：`ToolCatalog.Catalog` 的輸出，列出這次執行可用的工具名稱與一句話（格式見 [contracts/mcp-tools.md](../contracts/mcp-tools.md#工具目錄的格式)）。
+3. **身分**：bot 名稱、主 bot 或專職、擁有者。
+4. **persona.md**。
+5. **USER.md**：擁有者的個人偏好（`library/private/USER.md`），所有 bots 共用。
+6. **TEAM.md**：團隊共通資訊，管理員維護。
+7. **memory.md**：bot 的記憶，上限 8KB。超過時保留前 8KB，並附一句提示請 bot 整理記憶。
+8. **房間資訊**：房間成員、可 @ 的 bots 與專長（來自 `bots.Directory`）。
+
+### 固定內容的預算
+每次請求都會帶、而且由平台產生的內容，合稱「平台固定內容」，預算見 GOALS §8.6：
+
+| 部分 | 來源 | 怎麼維持在預算內 |
+|---|---|---|
+| 平台規則 | contextpack 的範本 | 只寫規則；範本改動時 CI 量測 |
+| 工具目錄 | mcp 的 `Catalog` | 只列名稱與一句話；Composio 只列 toolkit |
+| 平台 MCP 工具定義 | mcp 的 `tools/list`（4 個工具） | 固定 4 個，與接上多少工具無關 |
+| 平台 skills 的描述 | `ALCA_ROOT/skills/*/SKILL.md` 的 name 與 description | 引擎只預先載入 name 與 description，內文要用時才讀；description 一句話（≤ 60 tokens） |
+
+- **每段內容只出現一次**：平台規則、工具目錄、身分只寫在指令檔。`AppendPrompt` 只放指令檔沒有、這次執行才有的內容（例如 guest 模式的提問者是誰）；沒有就不帶。
+- persona、USER.md、TEAM.md、memory.md、房間資訊由使用者或 bot 撰寫，不算平台固定內容；memory.md 沿用 8KB 上限。
+- `Build` 依 `EstimateTokens` 計算 `FixedTokens`；超過上限時仍照常組裝，但寫一筆警告 log，CI 的快照測試則直接失敗。
+- 引擎自帶的系統提示與內建工具（Claude Code、Codex 本身）不在平台控制內，不算進預算；M0 S7 量測一次，數字寫進 GOALS §8.6 的說明。
 
 ### 回合輸入
 - 「自你上次在這個房間發言以來的新訊息」，用 `messaging.Since` 取得，上限 8k tokens（以字數估算）。超過的部分以「還有 N 則較早訊息，可用 room.history 讀取」帶過。
@@ -49,9 +76,9 @@ type Bundle struct {
 ### 模式差異
 | 模式 | 指令檔包含 | 工作目錄 |
 |---|---|---|
-| normal | 全部 7 項 | `workspace/`，或分派任務的 worktree |
-| guest | 平台規則（訪客版）、persona、team-notes、團隊可見內容的索引 | sharing 準備的臨時目錄 |
-| admin_query | 平台規則（唯讀版）、persona、memory、房間資訊 | `workspace/`（唯讀） |
+| normal | 全部 8 項 | `workspace/`，或分派任務的 worktree |
+| guest | 平台規則（訪客版）、工具目錄（只有 guest 可用的工具）、persona、team-notes、團隊可見內容的索引 | sharing 準備的臨時目錄 |
+| admin_query | 平台規則（唯讀版）、工具目錄（只有 admin_query 可用的工具）、persona、memory、房間資訊 | `workspace/`（唯讀） |
 
 ### 寫入
 `Bundle` 由 engine 在啟動前寫進 `<home>/.alca/runs/<run>/` 與工作目錄；執行結束後保留 run 目錄 7 天以便除錯。
@@ -64,3 +91,5 @@ type Bundle struct {
 - 每種模式的 Bundle 都有快照測試。
 - guest 模式的 Bundle 只含團隊可見內容（以內容掃描測試驗證）。
 - 8KB、8k tokens 上限生效。
+- 每種模式的平台規則、工具目錄、平台 skills 描述各自 ≤ GOALS §8.6 的上限；加上 mcp 量到的 `tools/list` 長度，合計也在上限內（CI 效能檢查）；用假的 `ToolCatalog` 分別接 0 個與 10 個 toolkit，差距 ≤ 300 tokens。
+- 同一段內容不會同時出現在指令檔與 `AppendPrompt`（快照測試比對）。
