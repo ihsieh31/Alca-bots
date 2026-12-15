@@ -4,6 +4,12 @@
 
 ---
 
+## 試點先驗的流程
+
+- **M0**：真 Mac 以合成資料跑選用引擎的唯讀回合、取消、續接；用真 iPhone 從該台 Mac 的私有 HTTPS 讀回合結果。
+- **M1**：用主機管理者發的碼開通手機 Web（F1/F2 的試點路徑），送工作、看結果、取消、重連與手動續跑（F3/F13/F14）。[主機啟動](./systems/server.md#試點部署m1m1p) 與 [手機協定](./contracts/client-api.md#手機-web-契約m1m1p) 定義目前的實作。
+- **M1P**：兩個真帳號走使用者自己提出、對方選檔、本人下載並回原工作的 F9，重啟後在收件匣補查交付。接入 bot 自動等待、授權類型或推播時，再驗相應的完整路徑。
+
 ## F1 首次安裝
 1. **Server App** 檢查前置條件、安裝元件、註冊服務。
 2. **alcad** 啟動 → **control** `bootstrap.tailnet_login` 回傳登入網址 → 管理者完成 Tailscale 登入 → **gateway** 上線。
@@ -19,21 +25,21 @@
 5. 之後配對 Mac：手機「新增裝置」→ 配對碼 → Mac 的 Safari 開同一個網址 →「檔案 > 加入 Dock」→ 從 Dock 開啟 → 輸入配對碼 → 在網頁 App 裡允許通知 → **notify** `Subscribe`。
 
 ## F3 跟 bot 對話
-1. 使用者送出訊息 → **gateway** → **messaging** `Post`（seq=n，解析 @）→ 回確認 → `message.created`。
-2. **orchestrator** 向 **messaging** `Responders` 取得要回應的 bot → 建立 run → 依併發上限（**governance**）排程。
+1. 使用者送出訊息 → **gateway** → **messaging** `Post`（seq=n，解析 @）→ 提交後回確認，並發 `message.created` 喚醒。
+2. **orchestrator** 向 **messaging** `Responders` 取得要回應的 bot → 以游標補查已提交訊息、保存各 run 的觸發序號 → 依併發上限（**governance**）排程。
 3. **identity** 發 run token → **contextpack** `Build` → **engine** `Plan`（**credentials**、**governance**）→ `Start`（**host** 以 `alca-<name>` 啟動或沿用熱程序）。
 4. 引擎事件 → **orchestrator** 轉成 `run.event` → **gateway** 每 50ms 合併推送。
 5. 回合結束 → **messaging** 寫入最終文字與工具摘要 → **governance** 記用量 → 程序閒置 120 秒後回收。
 
 ## F4 群組 @ 與 bots 互相呼叫
-1. 「@研究員 查三家競品定價，查完交給 @工程師 做成表」→ **messaging** 解析出 mentions。
+1. 「@研究員 查三家競品定價，查完再把資料交給工程師」→ **messaging** 先觸發明確提到的研究員。
 2. **orchestrator** 觸發研究員（鏈第 1 跳）→ 完成後輸出「@工程師 資料在 workspace/shared/pricing.md」→ 觸發工程師（第 2 跳）。
 3. 達到任一迴圈上限 → `chain.halted` → 系統卡片與「繼續」按鈕 → **notify** 通知擁有者。
 
 ## F5 主 bot 分派
 1. 主 bot 呼叫 `task.delegate` → **mcp** → **orchestrator** `Delegate` → **bots** `CheckDelegation`、深度檢查（上限來自 **governance**）→ 建 task 與 task 房間 → 觸發工程師（有程式專案時 **contextpack** 向 **files** 取得 worktree 當工作目錄）。
 2. 主 bot 的工具呼叫回覆「已分派 #task」→ 回合結束（parked）。
-3. 工程師完成 → `task.completed` → 原房間貼結果卡片 → 主 bot 續跑並彙整。
+3. 以 task ID 保存各子任務的終態。若主 bot 要彙整一批並行任務，先記下等待的 task IDs 及失敗或逾期的處理方式；集合達到判準後，按等待代次只排一次續跑，帶入各結果或個別中斷原因。
 
 ## F6 風險操作進沙盒
 1. 工程師（Codex）要執行 `pip install pandas` → app-server 送核准請求 → **engine** → **policy** `Decide` = R2 sandbox → 回覆「請改用 sandbox.exec」。
@@ -55,9 +61,11 @@
 5. 刪除臨時目錄、**audit**、**governance** 記用量（B 名下、用途 guest）。
 
 ## F9 跨人取檔
+
+M1P 只做 [人請、人批、人下載](./LEAN-PILOT.md#3-雙人試點人請人批人下載)。下面是完整平台的版本；其中第 3 步的自動續跑要先另寫設計，解決「請求已建立、run 還沒記下在等哪個請求」時重啟的接回問題，再加入：
 1. A 的 bot 呼叫 `files.request(B, "Q3 報告", reason)` → **sharing** `RequestFiles` → `access.requested` → **notify** 推播給 B。A 的 bot 收到「已送出 #req」並結束回合。
 2. B 在收件匣勾選檔案、選授權方式（單次／限時／長期）→ **sharing** `DecideRequest`。
-3. **files** `Deliver` 到 A 的 `inbox/B/<req>/` → **audit** → `access.resolved` → **orchestrator** 續跑 A 的 bot，帶入檔案位置。
+3. **files** `Deliver` 到 A 的 `inbox/B/<req>/` → **sharing** 提交交付與稽核收據 → `access.resolved` 喚醒 **orchestrator** 補查，從持久等待意圖排入後續工作，帶入已授權的交付參照。
 4. 限時或長期授權期間，A 的 bots 用 `files.fetch` 直接取檔（每次 **audit**）。
 
 ## F10 管理員查詢
@@ -80,11 +88,11 @@
 2. 上線：`hello{last_ev_seq}` → **gateway** 從 event_log 補發 → `ready` → 恢復輸入。
 
 ## F14 伺服器重啟
-1. launchd 重啟 alcad → **store** 完整性檢查 → 各模組從資料表恢復：**orchestrator** 把進行中的執行標為 interrupted，**sandbox**、**browser** 對帳清理。
-2. 引擎程序因 stdin 關閉而結束。
-3. 客戶端重連後看到「已中斷」，按「續跑」→ **orchestrator** `Resume`。
+1. **store** 開啟 SQLite；**orchestrator** 先補查未排程的已提交訊息、已有最終訊息但未標完成的 run。M1P 由 **sharing** 讓收件匣按持久狀態補回交付；機器交接啟用後再補查 parked 的等待意圖與已完成請求。
+2. `queued` 繼續排程；執行中但沒有最終訊息的 run 先確認舊程序已停，再標 interrupted 讓人續跑。取消中的 run 繼續收尾。後期啟用 sandbox、browser 時，各自對帳與清理。
+3. 客戶端重連以持久狀態更新畫面；使用者可對「已中斷」的 run 點「續跑」。試點的故障情境見 [TESTING](./TESTING.md#試點必測案例)。
 
 ## F15 設定訂閱登入
 1. 「我 → 憑證 → ChatGPT 訂閱」→ **credentials** `StartSubscriptionLogin` → **host** 以成員帳號執行 `codex login --device-auth` → 客戶端顯示網址與代碼。
 2. 使用者在任何瀏覽器授權 → `auth.json` 寫入成員的 `CODEX_HOME` → 狀態「已連接」。
-3. Claude 訂閱：`claude setup-token` 流程，授權後貼回代碼 → token 存入 **vault**（M0 S3 驗證）。
+3. Claude 訂閱：`claude setup-token` 流程，授權後貼回代碼 → token 存入 **vault**（依 S3 的實測登入方式）。

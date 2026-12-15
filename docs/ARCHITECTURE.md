@@ -6,6 +6,8 @@
 
 ---
 
+> 本文件描繪完整平台。M1／M1P 的實作範圍與可靠性契約見 [STAGES](./STAGES.md) 和 [LEAN-PILOT](./LEAN-PILOT.md)，不以本頁的程序數、整合清單或自動安裝作為試點需求。
+
 ## 1. 系統一覽
 
 Alca-bots 由 6 個系統組成，每個系統可以獨立建置、測試、發佈。
@@ -82,7 +84,7 @@ L1 基礎層   store  bus  audit  vault  host
 
 **依賴方向**：上層匯入下層。L3 → L2 → L1；L4 匯入全部。領域層內部依照 §4.2 的層次由上往下匯入。
 
-**Go 套件對應**：`server/internal/foundation/<name>`、`server/internal/domain/<name>`、`server/internal/edge/<name>`。CI 的 `server/tools/archcheck` 用 `go list -deps` 檢查匯入方向符合本節與 §4.2，並檢查 bus 事件符合 [contracts/events.md](./contracts/events.md)（§5），讓架構在程式碼層面自動維持。
+**Go 套件對應**：`server/internal/foundation/<name>`、`server/internal/domain/<name>`、`server/internal/edge/<name>`。M1 起，CI 的 `server/tools/archcheck` 用 `go list -deps` 檢查匯入方向符合本節與 §4.2，並檢查 bus 事件符合 [contracts/events.md](./contracts/events.md)（§5）、已啟用流程的對應檢查（[STAGES.md](./STAGES.md)）、假程式只被單元測試匯入（[TESTING.md](./TESTING.md)），讓架構在程式碼層面自動維持。
 
 ---
 
@@ -100,11 +102,11 @@ L1 基礎層   store  bus  audit  vault  host
 | [identity](./modules/identity.md) | L2 | 使用者、角色、裝置、配對；人與 bot 的身分與能力 | users, devices, pair_codes, run_tokens |
 | [bots](./modules/bots.md) | L2 | bot 的定義、主 bot、bot 目錄 | bots |
 | [messaging](./modules/messaging.md) | L2 | 房間、訊息、序號、@ 解析、搜尋、已讀 | rooms, room_members, messages, read_marks |
-| [orchestrator](./modules/orchestrator.md) | L2 | 把觸發變成執行：排隊、併發、分派任務的狀態、迴圈防護、續跑；只做排程與串接，規則留在擁有的模組 | runs, tasks, chains |
+| [orchestrator](./modules/orchestrator.md) | L2 | 把觸發變成執行：排隊、併發、分派任務的狀態、迴圈防護、續跑；只做排程與串接，規則留在擁有的模組 | runs, attempts, room_cursors, wait_receipts, tasks, chains |
 | [engine](./modules/engine.md) | L2 | 選引擎、啟動與監管引擎程序、把引擎事件正規化 | engine_sessions |
 | [contextpack](./modules/contextpack.md) | L2 | 組裝每次執行的指令檔與輸入 | — |
 | [policy](./modules/policy.md) | L2 | 風險分級、放行決策、核准的生命週期 | policy_rules, approvals, passes |
-| [sharing](./modules/sharing.md) | L2 | 跨人：團隊可見、訪客問答、存取請求、授權、管理員存取 | access_requests, grants, guest_quota |
+| [sharing](./modules/sharing.md) | L2 | 跨人：團隊可見、訪客問答、存取請求、授權、管理員存取 | access_requests, deliveries, access_receipts, grants, guest_quota |
 | [files](./modules/files.md) | L2 | 家目錄配置、檔案操作、複製、投遞、索引 | file_index |
 | [credentials](./modules/credentials.md) | L2 | 訂閱登入、API key、Composio key 的登記與取用 | credentials |
 | [governance](./modules/governance.md) | L2 | 團隊與個人政策、預算、用量 | policies, usage |
@@ -172,7 +174,7 @@ L1       store   bus   audit   vault   host
 
 **orchestrator 只做排程與串接**：它擁有執行、任務、鏈的狀態，負責排隊、併發、啟動與續跑、迴圈防護的計數。「誰該回應」「能不能分派」「誰看得到什麼」「上限是多少」這類規則放在擁有資料的模組，orchestrator 呼叫它們的用例。哪些事歸誰，見 [orchestrator 的職責邊界](./modules/orchestrator.md#職責邊界)。
 
-**狀態以資料表為準，事件用來喚醒**：事件是行程內的、即時的；每個模組的持久狀態在自己的資料表。重啟後各模組從自己的表恢復（例如 orchestrator 把未完成的執行標成 interrupted）。
+**狀態以資料表為準，事件用來喚醒**：事件是行程內且可能漏收的。會建立或續跑工作的流程要有讀取擁有者狀態的補查機制與穩定去重鍵；事件不是工作進度的唯一來源。試點的訊息、回覆和重啟見 [LEAN-PILOT](./LEAN-PILOT.md#2-每個-run-讀哪份輸入)；[跨人交付](./LEAN-PILOT.md#3-雙人試點人請人批人下載) 全在 Sharing 自己的交易裡（不跨模組），audit 之後按收據 ID 追上。
 
 **事件清單由機器檢查**：事件越多，誰聽誰越容易看不出來，所以事件和匯入一樣有唯一來源與自動檢查。
 - [contracts/events.md](./contracts/events.md) 是唯一來源：每個事件的名稱、唯一的發出模組、欄位、訂閱模組。
@@ -324,14 +326,18 @@ Alca-bots/
 │   ├── internal/foundation/     store, bus, audit, vault, host
 │   ├── internal/domain/         16 個領域模組，一個模組一個套件
 │   ├── internal/edge/           gateway, mcp, llmproxy, control
+│   ├── internal/fakes/          外部程式的重播器與錄製檔，只給單元測試（TESTING.md）
+│   ├── hosttests/               主機測試，build tag host，接真程式（TESTING.md）
 │   ├── pkg/protocol/            對外契約型別（產生 TS）
-│   └── tools/archcheck/         CI 的架構檢查：匯入方向（§4.2）、bus 事件（contracts/events.md）
+│   └── tools/archcheck/         CI 的架構檢查（M1 起；M0 只有 spikes/ 與 verify/）：匯入方向（§4.2）、bus 事件（contracts/events.md）、階段（STAGES.md）、假程式的匯入（TESTING.md）
 ├── web/                         Web UI（PWA 與伺服器上的 Mac App 共用）
 ├── apps/macos/Alca/             Mac App（只在伺服器主機）
 ├── apps/macos/AlcaServer/       Server App
 ├── sandbox/                     沙盒映像定義
 ├── skills/                      平台 skills
-└── spikes/                      M0 驗證程式
+├── spikes/                      M0 驗證程式
+├── verify/                      verify-host.sh、verifycheck、主機驗證報告 reports/
+└── Makefile                     verify-host、record-transcripts
 ```
 
 ---

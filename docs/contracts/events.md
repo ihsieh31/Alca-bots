@@ -12,6 +12,10 @@
 - **訂閱者在自己的模組裡反應**：處理函式呼叫自己模組的用例，交易範圍不跨模組。
 - **每個事件一列**：同一列不放兩個事件，讓測試能逐一比對。
 
+## 試點啟用的事件
+
+M1：Messaging 的 `message.created` 喚醒 Orchestrator 與 Gateway；Orchestrator 的 `run.state_changed`、`run.event` 更新 Gateway。M1P：Sharing 的 `access.requested`、`access.resolved` 更新收件匣；模型自動等待啟用後再讓 Orchestrator 訂閱 `access.resolved`。下表同時列出它們後續可新增的訂閱者；測試依啟用流程核對發佈點與實際訂閱，重要狀態一律從擁有者補查。
+
 ## 怎麼檢查
 | 檢查 | 位置 | 失敗的情況 |
 |---|---|---|
@@ -46,7 +50,7 @@
 | `approval.resolved` | policy | approval_id, run_id, outcome | orchestrator、notify、gateway |
 | `approval.expired` | policy | approval_id, run_id | orchestrator、notify、gateway |
 | `access.requested` | sharing | request_id, requester, owner | notify、gateway |
-| `access.resolved` | sharing | request_id, outcome, delivered_path | orchestrator、notify、gateway |
+| `access.resolved` | sharing | request_id, outcome, delivery_id? | orchestrator、notify、gateway |
 | `grant.revoked` | sharing | grant_id | gateway |
 | `guest.answered` | sharing | owner_id, asker_id, room_id | gateway |
 | `file.delivered` | files | to_user, from_user, path | gateway |

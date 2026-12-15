@@ -6,7 +6,7 @@
 ## 職責
 把各種觸發變成「執行」（run）：排隊與併發控制、建立執行並交給 engine、把引擎事件寫回房間、管理分派任務的狀態、計算鏈的次數與花費並在超過上限時暫停、在等待結束後續跑。
 
-orchestrator 只做**排程與串接**：它擁有 runs、tasks、chains 三張表的狀態，把每一步交給擁有那份業務的模組，自己不決定「誰可以做什麼」。
+orchestrator 只做**排程與串接**：它擁有 run、觸發游標、嘗試、等待收據與後續 tasks／chains 的狀態，把每一步交給擁有那份業務的模組，自己不決定「誰可以做什麼」。
 
 ## 職責邊界
 所有流程都經過 orchestrator，所以它最容易變成什麼都管的中心。邊界用下面兩張表維持：
@@ -41,14 +41,21 @@ orchestrator 只做**排程與串接**：它擁有 runs、tasks、chains 三張�
 
 **機械檢查**
 - CI 的匯入檢查（`server/tools/archcheck`）依 [ARCHITECTURE §4.2](../ARCHITECTURE.md#42-領域層的層次與匯入) 限制 orchestrator 的直接匯入只能是 identity、bots、messaging、contextpack、engine、governance。要多匯入一個模組，先在 [DECISIONS](../DECISIONS.md) 記一筆理由，再改 §4.2 的表。
-- orchestrator 的資料表只有 runs、tasks、chains（遷移檔表名前綴 `orchestrator_`，archcheck 檢查）。
+- 以 `orchestrator_` 前綴管理上列狀態。資料與游標放自己的交易；其他模組的記錄透過其用例讀寫。
 - 單元測試用假的下層實作（假的 governance 回傳不同上限、假的 messaging 回傳不同的回應者），證明 orchestrator 的行為只跟著這些輸入變。
+
+## 試點的狀態與提交順序
+
+M1 在同一筆交易保存 `room_cursor(room_id, last_seq)`、對應的 run 與 `trigger_seq`。run 以 `(trigger_message_id, bot_id)` 唯一。啟動前由 contextpack 寫好輸入快照（觸發訊息、可讀範圍、工作區版本），orchestrator 只存它的 ID 與新的 `attempt_id`；只有目前嘗試的事件會採納。訊息、最終回覆與狀態恢復由 [試點順序](../LEAN-PILOT.md#2-每個-run-讀哪份輸入) 定義。續跑以使用者的請求鍵去重；取消意圖提交後由 worker 收尾，與最終回覆按同一 run 序列化。
+
+M1P 的人對人交付全在 Sharing，orchestrator 不參與；請求者拿到檔案後從原房間送出下一則工作，走一般的訊息流程。核准後自動叫 bot 續跑不在試點範圍，理由見 [雙人試點](../LEAN-PILOT.md#3-雙人試點人請人批人下載)。
 
 ## 擁有的資料
 ```
-runs(id, bot_id, room_id, chain_id, task_id, trigger_kind, trigger_ref, mode[normal|guest|admin_query],
-     state, engine, credential_source, engine_session_id, queued_at, started_at, ended_at,
-     tokens_in, tokens_out, cost_usd, error_code, parked_on)
+runs(id, bot_id, room_id, chain_id, task_id, trigger_kind, trigger_ref, trigger_seq, input_snapshot_id,
+     mode[normal|guest|admin_query], state, current_attempt_id, engine, credential_source,
+     engine_session_id, queued_at, started_at, ended_at, tokens_in, tokens_out, cost_usd, error_code, parked_on)
+run_attempts(id, run_id, n, worker_member_id, state, started_at, ended_at)   -- 每次嘗試一列
 tasks(id, parent_run_id, room_id, assignee_bot_id, title, instructions, files_json, state, depth,
       result_message_id, created_at, completed_at)
 chains(id, root_kind[message|schedule|system], root_ref, hops, runs_count, cost_usd, halted_reason)
@@ -75,7 +82,7 @@ ListRuns(ctx, by Principal, filter) ([]Run, error)
 - 訂閱：`message.created`、`approval.requested`、`approval.resolved`、`approval.expired`、`access.resolved`、`task.completed`、`schedule.fired`、`browser.handoff_done`、`user.disabled`（取消該使用者的執行）、`policy.changed`（重新讀取上限）
 
 ## 需要注入的介面
-- 無。（sharing 透過 `GuestRunner`、`AdminRunner` 呼叫本模組；本模組直接匯入它需要的下層模組。）
+- 基礎 run 直接使用已列的下層模組。啟用自動檔案交接時定義窄的 `AccessRequests`：以固定 key 建立／取得請求，以及讀取其終態與交付參照。在 `cmd/alcad` 轉接 Sharing；本模組不直接匯入它或讀其表。
 
 ## 運作方式
 
@@ -91,7 +98,7 @@ ListRuns(ctx, by Principal, filter) ([]Run, error)
 | 管理員查詢 | `RunAdmin`（由 sharing 的 `AdminQuery` 呼叫） | admin_query |
 
 ### 決定誰回應
-收到 `message.created` 時呼叫 `messaging.Responders(roomID, messageID)`，為每個回傳的 bot 建立一個執行。規則（dm、group、@、負責 bot、bot 輸出只觸發它 @ 的 bot）寫在 [messaging](./messaging.md#誰回應)。
+由 `message.created` 喚醒，從保存的游標讀已提交的訊息，呼叫 `messaging.Responders(roomID, messageID)`，以該訊息與每個回傳的 bot 去重。規則（dm、group、@、負責 bot、bot 輸出只觸發它 @ 的 bot）寫在 [messaging](./messaging.md#誰回應)。
 
 ### 建立與執行
 1. 建立 run（`queued`），連到 chain（人類訊息開新鏈；bot 觸發沿用來源的鏈並 `hops+1`）。
@@ -136,10 +143,10 @@ ListRuns(ctx, by Principal, filter) ([]Run, error)
 預設最長 30 分鐘、最多 200 次工具呼叫（governance 團隊政策的 `run_limits`）。到達上限時暫停並詢問擁有者要不要繼續。
 
 ### 重啟恢復
-啟動時把 `starting`、`running`、`waiting_approval` 的執行標為 `interrupted`；`parked` 維持原狀，事件到達時照常續跑。
+啟動時從持久資料補查。已提交最終訊息的 run 補標完成；沒有最終訊息的 `starting`、`running`、`waiting_approval` 標成 `interrupted`，不自動重跑。`parked` 檢查它等待的持久狀態，已決定者依等待代次及消費收據推進，尚未決定者保持原狀。M1／M1P 的補查、去重及取消窗口以 [LEAN-PILOT](../LEAN-PILOT.md) 為準；後續每新增一種喚醒來源，都需定義相同等級的恢復規則。
 
 ## 擴充點
-- 新的觸發來源：在觸發表加一列，發出對應事件即可。
+- 新的觸發來源：說明資料擁有者、觸發 ID、重啟時的補查與去重，再在觸發表加一列，接對應的喚醒。
 - 主動式主 bot：proactive 模組判斷後呼叫 `Trigger`，觸發種類為 `proactive`。「要不要主動做」的判斷留在 proactive。
 - 更精細的排程策略（例如依預算優先）：替換排程器的取出函式。
 
@@ -148,4 +155,5 @@ ListRuns(ctx, by Principal, filter) ([]Run, error)
 - orchestrator 的測試裡沒有「誰可以做什麼」的案例；那些案例在 messaging、bots、sharing、governance 的測試裡。
 - 併發上限與每人輪流在壓力測試下成立。
 - parked 的執行在伺服器重啟後仍能被結果喚醒。
+- 試點的 [R1–R6](../TESTING.md#試點必測案例) 在真 SQLite 上以停機點重現。
 - 平台額外延遲：熱 ≤ 300ms、冷 ≤ 1.5s（GOALS §8.2）。

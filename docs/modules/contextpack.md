@@ -67,11 +67,12 @@ type ToolCatalog interface {             // mcp 實作，見 modules/mcp.md 的�
 - **每段內容只出現一次**：平台規則、工具目錄、身分只寫在指令檔。`AppendPrompt` 只放指令檔沒有、這次執行才有的內容（例如 guest 模式的提問者是誰）；沒有就不帶。
 - persona、USER.md、TEAM.md、memory.md、房間資訊由使用者或 bot 撰寫，不算平台固定內容；memory.md 沿用 8KB 上限。
 - `Build` 依 `EstimateTokens` 計算 `FixedTokens`；超過上限時仍照常組裝，但寫一筆警告 log，CI 的快照測試則直接失敗。
-- 引擎自帶的系統提示與內建工具（Claude Code、Codex 本身）不在平台控制內，不算進預算；M0 S7 量測一次，數字寫進 GOALS §8.6 的說明。
+- 引擎自帶的系統提示與內建工具（Claude Code、Codex 本身）不在平台控制內，不算進預算；S7 量測一次，數字寫進 GOALS §8.6 的說明。
 
 ### 回合輸入
-- 「自你上次在這個房間發言以來的新訊息」，用 `messaging.Since` 取得，上限 8k tokens（以字數估算）。超過的部分以「還有 N 則較早訊息，可用 room.history 讀取」帶過。
-- 續跑時，輸入是結果本身（核准結果、檔案位置、子任務結果）。
+- 人類訊息觸發時，用 `trigger_seq` 查該房當時可見的歷史，確保觸發訊息完整出現在主要輸入；在 8k token 歷史預算內選取較早的內容。房間歷史工具啟用後可列出較早內容的參照。
+- **輸入快照**：第一次嘗試前寫入、之後不改。內容是觸發訊息 ID、可讀的 seq 範圍（`<= trigger_seq`）、訊息提交時固定的工作區版本、bot 與指令版本、選定片段與摘要。續跑重用同一份，不依當下最新的訊息或工作區重新拉。做法與理由見 [LEAN-PILOT §2](../LEAN-PILOT.md#2-每個-run-讀哪份輸入)。
+- 手動續跑沿用原快照，已確認可恢復的引擎 checkpoint 可接回原回合。因新資料或自動交接而繼續，附上該次新的結果或已授權參照。
 - 引擎或憑證切換後的第一個回合，附上房間近況摘要（最近 20 則訊息的節錄）。
 
 ### 模式差異
@@ -86,7 +87,7 @@ type ToolCatalog interface {             // mcp 實作，見 modules/mcp.md 的�
 - 分派任務帶有程式專案時，呼叫 `files.CreateWorktree(user, repo, taskID)` 取得 `projects/<repo>/.worktrees/<task>`；同一個任務再次組裝時沿用同一個目錄。orchestrator 只傳入任務資訊。
 
 ### 寫入
-`Bundle` 由 engine 在啟動前寫進 `<home>/.alca/runs/<run>/` 與工作目錄；執行結束後保留 run 目錄 7 天以便除錯。
+`Bundle` 由 engine 在啟動前寫到成員私有的 `<home>/.alca/runs/<run>/<attempt>/`，將該目錄中的指令與引擎設定指定給 adapter。每次嘗試一個目錄，不寫回共用工作區、persona 或其他嘗試的目錄；工作目錄仍是 Files 提供的唯讀版本，或日後明確授權的暫存／工作樹。依資料保留政策清理私有檔案，除錯用的公開案例使用合成資料。
 
 ## 擴充點
 - 主動式主 bot：加一種模式，帶入觸發它的事件摘要。
@@ -94,6 +95,7 @@ type ToolCatalog interface {             // mcp 實作，見 modules/mcp.md 的�
 
 ## 驗收重點
 - 每種模式的 Bundle 都有快照測試。
+- [R1–R3](../TESTING.md#試點必測案例)：連發兩則時 A 的快照不含 B；排隊時換工作區不影響已排隊的 run；續跑用原快照，兩次嘗試寫在不同目錄、共用工作區不變。
 - guest 模式的 Bundle 只含團隊可見內容（以內容掃描測試驗證）。
 - 8KB、8k tokens 上限生效。
 - 每種模式的平台規則、工具目錄、平台 skills 描述各自 ≤ GOALS §8.6 的上限；加上 mcp 量到的 `tools/list` 長度，合計也在上限內（CI 效能檢查）；用假的 `ToolCatalog` 分別接 0 個與 10 個 toolkit，差距 ≤ 300 tokens。

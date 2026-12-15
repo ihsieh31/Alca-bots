@@ -31,6 +31,12 @@ MarkRead(ctx, by Principal, roomID, seq) error
 ListRooms(ctx, by Principal) ([]RoomSummary, error)                  // 含未讀數
 ```
 
+## 試點讀寫契約
+
+- 送出訊息的去重鍵是「使用者、房間、`client_id`」，發送用例取得有效的輸入版本參照後，在同一交易保存該參照並分配房間序號；讀到同鍵同內容回傳原 ID／seq，換內容回衝突。之後房間換了工作區版本，也不改已提交訊息的參照（[R2](../TESTING.md#試點必測案例)）。
+- 給 Orchestrator 的增量查詢按房間 `seq` 讀已提交的列。給 Contextpack 的輸入查詢以 `trigger_seq` 上界取歷史並包含觸發訊息；後續新增的訊息不改變該 run 快照。
+- 最終回覆以 `run:<id>:final` 去重，並能按同鍵補查：Orchestrator 在回覆已提交、狀態還未更新時，可找回訊息 ID。Bus 通知只在提交後喚醒讀者。
+
 ## 事件
 - 發出：`message.created`、`message.updated`、`room.created`、`room.updated`
 - 訂閱：—

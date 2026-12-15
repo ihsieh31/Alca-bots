@@ -2,6 +2,29 @@
 
 > 程式碼：`server/`（Go module）　產出：`alcad`、`alca-helper`、`alca-sessiond`、`ego-browser`（shim）
 
+## 試點部署（M1／M1P）
+
+1. 管理者建立 `_alca` 服務帳號和一個成員專用帳號，準備該成員私有 HOME、引擎登入與版本固定的唯讀工作區／匯入包。M1P 為第二個成員再做一次，應用使用者由主機設定對應到唯一 uid 和工作區。只有 `_alca` 持有應用 SQLite 及登入資料；成員憑證由各成員帳號保存。
+2. 用管理者設定的 LaunchDaemon 啟動 `alcad`（`_alca`）與每位成員一個 `alcad worker`（launchd 的 `UserName` 對應該成員，不需桌面登入）。launchd 管理各 worker 的本機 Unix socket，只有 coordinator 能連；雙向核對 peer uid 與預先設定的對應。Coordinator 透過 [worker 契約](../contracts/rpc.md#成員-worker) 派發工作，由已在正確 uid 下的 worker 開引擎。
+3. 引擎工作以版本固定的 adapter、工作區參照、run／attempt ID 啟動。worker 限定自己帳號的 workspace、設定與必要工具；指令檔放私有暫存，派發連線及服務檔案由 coordinator 和 worker 各自持有。斷線時 worker 收回所屬引擎程序組；worker 留下可校驗的嘗試及程序識別，重啟可確認舊程序退出或完成清理。新 coordinator 先向對應 worker 對帳，再接受該 run 的續跑。
+4. Tailscale Serve 以真 tailnet HTTPS 將手機請求轉到 `alcad` 的 loopback listener；真正的應用身份與房間／交付權限由 Identity 與領域模組檢查。登入使用管理者發給使用者的一次性裝置碼。macOS 真機檢查確認 launchd 帳號、每位成員的可見資料及重啟後的狀態。
+
+### 兩位成員的 worker 怎麼以不同 OS 帳號啟動
+
+`alcad` 以 `_alca` 執行，不是 root，也不 `sudo`，所以它自己無法用別的帳號開程序。試點把「用哪個帳號跑」交給 launchd：每位成員一個 LaunchDaemon，launchd 以該成員帳號啟動 `alcad worker`，引擎由這個 worker 開，自然就是該成員的 uid。M3 才改由 alca-helper 自動佈建。管理者對每位成員（M1 一人、M1P 再做一次）做一次：
+
+1. **建帳號。** 建立標準（非管理者）帳號 `alca-<name>`，加入群組 `alca-users`，隱藏、不給登入 shell，家目錄 `ALCA_DATA/homes/<name>`（0700）。例：`sudo sysadminctl -addUser alca-a -home "/Users/Shared/AlcaData/homes/a" -shell /usr/bin/false`，再 `sudo dscl . create /Users/alca-a IsHidden 1`。實際旗標以 M1 真機結果寫回本節。
+2. **準備 socket 目錄。** `sudo install -d -o alca-a -g _alca -m 0750 "/Users/Shared/AlcaData/run/workers/a"`。worker 啟動時在這裡建 `worker.sock`（0660）；macOS 新檔沿用目錄的群組，所以只有 `alca-a` 與 `_alca` 連得到，其他成員連目錄都進不去。
+3. **登入引擎。** 以該帳號完成供應商登入，例如 `sudo -u alca-a -H claude setup-token`；憑證留在該帳號的家目錄。
+4. **寫 LaunchDaemon。** `/Library/LaunchDaemons/dev.alca.worker.a.plist`：`UserName` 設 `alca-a`、`ProgramArguments` 為 `/Library/Application Support/Alca/bin/alcad worker --member a --socket /Users/Shared/AlcaData/run/workers/a/worker.sock`、`RunAtLoad` 與 `KeepAlive` 為 true。`sudo launchctl bootstrap system /Library/LaunchDaemons/dev.alca.worker.a.plist` 載入。
+5. **登記對應。** 在 `alca.toml` 的 `[[members]]` 寫應用使用者 ID、OS 帳號名、uid 與 socket 路徑。
+
+**執行時的檢查。** coordinator 啟動時依 `alca.toml` 逐一連到每個 worker，用 `getpeereid` 取得對端 uid，必須等於登記的 uid；worker 也檢查對端是 `_alca`。任何一位不符或連不上，就把該成員標成不可用，派給他的工作回 `worker_unavailable`，絕不改用別的帳號或 coordinator 自己啟動引擎。
+
+**真機要看到的證據**（[P2、P3](../TESTING.md#試點必測案例)）：`sudo launchctl print system/dev.alca.worker.a` 顯示 `username = alca-a`；引擎執行中 `ps -o user= -p <pid>` 是該成員帳號；`sudo -u alca-b cat` A 的家目錄或 socket 都失敗；停掉 B 的 worker 後，B 的工作回 `worker_unavailable`。
+
+自動帳號與 ACL 佈建可在 M3 接 alca-helper；若改用其啟動能力，保留同一個 host／engine 介面及上述實機邊界。以下是加入後續能力的完整部署。
+
 ## 組成
 
 | 執行檔 | 角色 | 執行身分 | 啟動方式 | 常駐記憶體目標 |
