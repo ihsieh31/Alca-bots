@@ -47,7 +47,7 @@ Server App 逐項檢查並引導完成：
 - 依 [ARCHITECTURE §4.2](../ARCHITECTURE.md#42-領域層的層次與匯入) 的層次建立模組。
 - 把「使用方定義的介面」接到實作：
   - `files.Authorizer` ← sharing
-  - `sharing.GuestRunner` ← orchestrator
+  - `sharing.GuestRunner`、`sharing.AdminRunner` ← orchestrator（轉接函式把 sharing 的 `GuestContext`、`AdminContext` 對應到 orchestrator 的 `GuestRunSpec`、`AdminRunSpec`）
   - `sandbox.ActionGate`、`browser.ActionGate` ← policy
   - `notify.Presence`、`notify.Channel(stream)` ← gateway
   - `notify.Channel(webpush)` ← notify 內建

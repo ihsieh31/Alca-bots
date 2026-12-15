@@ -18,7 +18,7 @@ event_log(user_id, ev_seq, ts, type, payload_json)      -- 客戶端補齊用，
 - `GET /api/v1/handoff/{id}/stream`：登入接手畫面的 WebSocket（轉給 browser）。
 
 ## 事件
-- 訂閱：所有帶 `user_ids` 的事件（轉成客戶端事件）
+- 訂閱：[contracts/events.md](../contracts/events.md) 訂閱者欄列有 gateway 的每個事件，依 `user_ids` 轉成客戶端事件。清單以該表為準，這裡不另列。
 - 發出：—
 
 ## 實作的介面

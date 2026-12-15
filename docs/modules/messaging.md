@@ -22,6 +22,7 @@ read_marks(room_id, user_id, last_read_seq)
 CreateRoom(ctx, by Principal, spec RoomSpec) (Room, error)
 AddMember / RemoveMember(ctx, by Principal, roomID, member) error
 Post(ctx, by Principal, roomID, msg NewMessage) (Message, error)    // 以 client_id 冪等
+Responders(ctx, roomID, messageID) ([]BotID, error)                  // 這則訊息該由哪些 bots 回應，給 orchestrator
 UpdateCard(ctx, messageID, card CardState) error                     // 核准卡片、任務卡片狀態更新
 History(ctx, by Principal, roomID, before Seq, limit int) ([]Message, error)
 Since(ctx, roomID, after Seq, limit int) ([]Message, error)          // 給 contextpack
@@ -48,9 +49,16 @@ ListRooms(ctx, by Principal) ([]RoomSummary, error)                  // 含未�
 
 **序號**：每個房間有自己遞增的 `seq`，在寫入交易中產生。寫入成功才回傳，客戶端以 `client_id` 對應樂觀顯示的訊息。
 
-**@ 解析**：`Post` 時解析 `@名稱`，比對房間內的 bot 成員，結果存進 `mentions_json`（bot id 陣列）。orchestrator 讀這個欄位決定觸發誰，不必自己解析文字。
+**@ 解析**：`Post` 時解析 `@名稱`，比對房間內的 bot 成員，結果存進 `mentions_json`（bot id 陣列）。
 
-**負責 bot**：每個 group 房間有 `lead_bot_id`（預設是主 bot）。人類訊息沒有 @ 任何 bot 時，由負責 bot 回應。
+**負責 bot**：每個 group 房間有 `lead_bot_id`（預設是主 bot）。
+
+### 誰回應
+`Responders` 依房間與訊息決定要觸發哪些 bots，orchestrator 為每個回傳的 bot 建立一個執行，不自己判斷：
+- `dm`：房間裡唯一的 bot。
+- `group`、人類訊息：`mentions_json` 裡的每個 bot；沒有 @ 時交給 `lead_bot_id`。
+- bot 的輸出：只觸發它明確 @ 的 bots；沒有 @ 的輸出不觸發任何人。這讓花費與房間裡的 bot 數量無關。
+- `task`、`guest`、`admin_query` 房間：由建立它們的用例直接觸發，`Responders` 回傳空清單。
 
 **卡片訊息**：`kind=card` 的訊息承載核准、存取請求、任務結果、系統提示（例如「鏈已暫停」）。卡片狀態改變時用 `UpdateCard` 更新同一則訊息，並發出 `message.updated`。
 
@@ -64,4 +72,5 @@ ListRooms(ctx, by Principal) ([]RoomSummary, error)                  // 含未�
 - 同一房間並發寫入時序號連續、不重複。
 - 重送相同 `client_id` 不會產生重複訊息。
 - 搜尋只回傳呼叫者看得到的房間。
+- `Responders` 每條規則都有測試，包括 bot 輸出沒有 @ 時回傳空清單。
 - 1 萬則訊息的房間，載入最新 50 則 ≤ 20ms。

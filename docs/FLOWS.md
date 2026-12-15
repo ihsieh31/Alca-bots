@@ -20,7 +20,7 @@
 
 ## F3 跟 bot 對話
 1. 使用者送出訊息 → **gateway** → **messaging** `Post`（seq=n，解析 @）→ 回確認 → `message.created`。
-2. **orchestrator** 判斷回應的 bot → 建立 run → 依併發上限排程。
+2. **orchestrator** 向 **messaging** `Responders` 取得要回應的 bot → 建立 run → 依併發上限（**governance**）排程。
 3. **identity** 發 run token → **contextpack** `Build` → **engine** `Plan`（**credentials**、**governance**）→ `Start`（**host** 以 `alca-<name>` 啟動或沿用熱程序）。
 4. 引擎事件 → **orchestrator** 轉成 `run.event` → **gateway** 每 50ms 合併推送。
 5. 回合結束 → **messaging** 寫入最終文字與工具摘要 → **governance** 記用量 → 程序閒置 120 秒後回收。
@@ -31,7 +31,7 @@
 3. 達到任一迴圈上限 → `chain.halted` → 系統卡片與「繼續」按鈕 → **notify** 通知擁有者。
 
 ## F5 主 bot 分派
-1. 主 bot 呼叫 `task.delegate` → **mcp** → **orchestrator** `Delegate` → 建 task 與 task 房間（需要時 **files** 建 worktree）→ 觸發工程師。
+1. 主 bot 呼叫 `task.delegate` → **mcp** → **orchestrator** `Delegate` → **bots** `CheckDelegation`、深度檢查（上限來自 **governance**）→ 建 task 與 task 房間 → 觸發工程師（有程式專案時 **contextpack** 向 **files** 取得 worktree 當工作目錄）。
 2. 主 bot 的工具呼叫回覆「已分派 #task」→ 回合結束（parked）。
 3. 工程師完成 → `task.completed` → 原房間貼結果卡片 → 主 bot 續跑並彙整。
 
@@ -61,7 +61,7 @@
 4. 限時或長期授權期間，A 的 bots 用 `files.fetch` 直接取檔（每次 **audit**）。
 
 ## F10 管理員查詢
-1. 管理員在「團隊」選成員 →「以管理員身分查詢」→ **gateway** → **orchestrator** `RunAdminQuery`（admin_query 模式、唯讀）。
+1. 管理員在「團隊」選成員 →「以管理員身分查詢」→ **gateway** → **sharing** `AdminQuery`（檢查 `admin.read`、寫 **audit**）→ `AdminRunner.RunAdmin` → **orchestrator** 以 admin_query 模式、唯讀執行。
 2. 每個問題與每次檔案瀏覽 → **audit** → `audit.appended` → 被查者的「存取紀錄」即時更新，依設定推播。
 
 ## F11 瀏覽器任務與登入接手

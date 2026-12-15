@@ -18,6 +18,10 @@ upgrade.prepare / upgrade.commit                                       升級前
 config.get / config.set                                                alca.toml 的可調項目
 ```
 
+## 事件
+- 發出：—
+- 訂閱：`browser.instance_started`、`browser.instance_stopped`（更新瀏覽器實例數指標）
+
 ## 運作方式
 - socket 權限：群組 `admin`（macOS 管理員）可連，對端以 `getpeereid` 確認。
 - **首次設定**：

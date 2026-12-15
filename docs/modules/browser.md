@@ -27,7 +27,7 @@ Reap(ctx)                                                // 閒置回收
 
 ## 事件
 - 發出：`browser.instance_started`、`browser.instance_stopped`、`browser.handoff_needed`、`browser.handoff_done`
-- 訂閱：—
+- 訂閱：`user.disabled`（關閉該使用者的實例）
 
 ## 需要注入的介面
 ```go

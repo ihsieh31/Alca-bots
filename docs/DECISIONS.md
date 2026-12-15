@@ -24,6 +24,8 @@
 | D18 | bots 的工具說明一律按需載入：引擎只掛 alca 一個 MCP server，`tools/list` 只有搜尋、說明、呼叫三個工具（Claude Code 另有權限工具）；指令檔的工具目錄只列名稱與一句話，Composio 只列 toolkit；完整說明在 bot 要用時才讀。Composio 不再直接掛給引擎 | 每次請求帶的固定內容最小，且不隨接上的工具數量變大；不依賴引擎各自的 tool search 行為（見 [mcp.md](./modules/mcp.md#為什麼按需載入)、[GOALS §8.6](./GOALS.md#86-每次請求的固定內容)） | 使用者 |
 | D19 | 原生 Mac App 只裝在伺服器主機，在那台用 Xcode 建置並本機簽名（免費 Apple ID 的 Personal Team 或 Sign to Run Locally），不公證、不自動下載更新；所有成員（包括擁有者在其他裝置）用網頁版 PWA，Mac 上用 Safari「加入 Dock」。修訂 D9 | 沒有付費 Apple 開發者帳號，無法公證；網頁版在 Mac 與手機都收得到 Web Push，且不需要 Apple 開發者帳號；省掉 M6 的簽名、公證與發佈工作 | 使用者 |
 
+| D20 | orchestrator 只做排程與串接：業務規則放在擁有它的模組（誰回應 → messaging、分派資格 → bots、上限數值 → governance、訪客問答與管理員查詢 → sharing、worktree → contextpack），orchestrator 的匯入從 7 個減為 6 個（不再匯入 sharing）。bus 事件以 [contracts/events.md](./contracts/events.md) 為唯一來源：模組只拿到綁定名稱的 bus 用戶端，登記表、程式碼的發佈點、實際訂閱與模組文件都由測試和 archcheck 對照這張表；事件只做通知、不帶命令 | 所有流程都經過 orchestrator，最容易長成什麼都管的中心；事件變多時誰聽誰會看不出來，要像匯入表一樣由機器檢查 | 使用者同意規劃者提議 |
+
 ## 新增一筆
 - 小決定：在上表加一列。
 - 影響多個模組或契約的決定：另寫 `docs/adr/NNNN-<主題>.md`（背景、選項、決定、影響），並在上表加一列連過去。

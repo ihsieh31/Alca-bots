@@ -1,7 +1,7 @@
 # sandbox
 
 > 層：L2 ｜ 層次：3 ｜ 套件：`server/internal/domain/sandbox`（映像定義在 repo 的 `sandbox/`）
-> 匯入：files、governance ｜ 被誰使用：mcp、orchestrator（執行結束時清理）
+> 匯入：files、governance ｜ 被誰使用：mcp；執行結束時由 `run.state_changed` 事件觸發清理
 
 ## 職責
 在需要時開一個用完即毀的沙盒容器，讓 bot 在裡面執行來路不明的程式；管理掛載、執行、差異檢視、寫回與銷毀。

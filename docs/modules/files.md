@@ -1,7 +1,7 @@
 # files
 
 > 層：L2 ｜ 層次：2 ｜ 套件：`server/internal/domain/files`
-> 匯入：identity ｜ 被誰使用：bots、sandbox、sharing、contextpack、orchestrator、gateway、mcp
+> 匯入：identity ｜ 被誰使用：bots、sandbox、sharing、contextpack、gateway、mcp
 
 ## 職責
 管理每位使用者的家目錄配置與檔案操作：建立家目錄、解析邏輯路徑、讀寫與上傳下載、APFS 複製、投遞到 inbox、建立 git worktree、檔案索引。
