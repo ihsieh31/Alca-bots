@@ -10,6 +10,7 @@
 | **S4 Codex** | app-server 在 `untrusted` 模式送出核准請求；`--device-auth` 可遠端完成；thread 可續接；量測記憶體 | 錄製協定訊息，建立契約測試 | 照 engine 文件實作 | 改用 `codex exec --json`，每回合一個程序 |
 | **S5 網路與推播** | tsnet 在 Mac 上穩定；iOS 主畫面 PWA 與 macOS Safari「加入 Dock」的網頁 App 可從 `*.ts.net` 訂閱 Web Push，網頁 App 關閉時也收得到；跨 tailnet 節點分享可行 | 實機測試 | 照 gateway、notify 文件實作 | 改用主機的 Tailscale App + `tailscale serve` |
 | **S6 Composio** | Composio MCP 可經本機轉接並注入金鑰；可由中繼資料判斷讀寫 | 實測 10 個常用 toolkit | 照 connectors、mcp 文件實作 | 判斷不出的工具一律視為寫入（R3） |
+| <a id="s7"></a>**S7 工具按需載入** | ① Claude Code 以 `--mcp-config` 掛 alca（`alwaysLoad: true`）時，4 個工具常駐、不經 tool search；② Codex 只掛 alca 時，3 個工具能直接用，記下它是否延遲載入 MCP 工具、alca 工具免核准的設定鍵；③ 平台背後接 300 個假工具時，兩種引擎每次請求的輸入 token 與接 0 個時相同；④ 兩種引擎照「目錄 → 說明 → 呼叫」完成 20 個常見任務，成功率 ≥ 95%，多出的往返平均 ≤ 1 次；⑤ 兩種引擎都只預先載入 skills 的 name 與 description；⑥ 量測引擎自帶的固定 token（只帶「Reply OK」的回合），並用它校正 `EstimateTokens` | 假的 alca MCP（3+1 個工具，背後 300 個假工具與 FTS 搜尋）；比較兩種引擎回報的用量；錄製工具呼叫 | 照 [modules/mcp.md](./modules/mcp.md)、[modules/engine.md](./modules/engine.md) 實作；把設定鍵與量測寫回 GOALS §8.6 | ① `alwaysLoad` 無效：接受 Claude Code 先 tool search 再用，或設 `ENABLE_TOOL_SEARCH=false`（只有 4 個小工具，常駐成本低），擇 token 較少者；④ 成功率不足：把最常用的 5 個平台工具改為直接列在 `tools/list`（仍 ≤ §8.6 上限），Composio 維持目錄；⑤ Codex 會預先載入 skill 內文：平台 skills 對 Codex 改成只在指令檔列名稱與路徑 |
 
 ## 延後驗證
 API key 路線在有成員使用 API key 時再驗證（[D17](./DECISIONS.md)）：

@@ -42,7 +42,7 @@
 4. 執行結束 → `run.state_changed` → **sandbox** 銷毀容器與複本。
 
 ## F7 對外動作在手機核准
-1. 主 bot 用 Composio 寄信 → **mcp** 轉接 → **connectors** `Classify` = write → **policy** `Decide` = R3 ask → `Ask` → `approval.requested`。
+1. 主 bot 從工具目錄看到 gmail toolkit → `tool.search("寄信")` → `tool.describe(["GMAIL_SEND_EMAIL"])`（**connectors** `Describe`）→ `tool.call` → **mcp** 轉接 → **connectors** `Classify` = write → **policy** `Decide` = R3 ask → `Ask` → `approval.requested`。
 2. **orchestrator** 貼核准卡片；**notify** 推播到手機。
 3. 3 分鐘內核准 → `Wait` 返回 → 轉發到 Composio → **audit**。
 4. 超過 3 分鐘 → 回覆「已送出 #apr」→ parked → 之後核准 → 放行券 → **orchestrator** 續跑 → bot 重送 → `Decide` 依放行券放行。

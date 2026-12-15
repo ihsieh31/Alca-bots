@@ -53,7 +53,8 @@
 - 訂閱由本人的 bots 使用，以官方 CLI 執行。
 
 ### 4.4 工具
-- 每人接自己的 **Composio**，當作 MCP 掛到他所有的 bots 上。
+- 每人接自己的 **Composio**，他所有的 bots 都能用。
+- **工具說明按需載入**：bots 一開始只看到工具清單（名稱與一句話，Composio 只列 toolkit），要用某個工具時才讀它的詳細說明與參數。每次請求帶的固定內容不隨接上的工具數量變大（§8.6）。
 - 瀏覽器用 **ego lite**，bots 透過官方 `ego-browser` skill 操作。**每人一個獨立的 ego lite 實例**（各自的程序與資料目錄），用到才開、閒置 10 分鐘關閉。由 Server App 下載官方安裝檔並鎖定版本。
 - bots 平常直接在主機上跑；遇到風險操作時開 Apple `container` 沙盒，用完立刻銷毀。
 
@@ -166,11 +167,27 @@
 | Go 直接相依套件 | ≤ 15 個 |
 | 模組匯入方向 | 100% 符合 ARCHITECTURE §4.2，由 CI 檢查 |
 
+### 8.6 每次請求的固定內容
+
+「平台固定內容」是平台產生、每一次模型請求都會帶的內容：平台規則、工具目錄、平台 MCP 工具定義、平台 skills 的描述（[modules/contextpack.md](./modules/contextpack.md#固定內容的預算)）。persona、USER.md、TEAM.md、記憶與房間資訊由人或 bot 撰寫，另計。token 用 contextpack 的 `EstimateTokens` 估算，M0 [S7](./SPIKES.md#s7) 以引擎回報的用量校正（誤差 ≤ 20%）。
+
+| 項目 | 目標 | 上限 | 說明 |
+|---|---|---|---|
+| 平台規則 | ≤ 400 tokens | ≤ 600 tokens | 只寫規則，不寫工具用法 |
+| 工具目錄（指令檔內） | ≤ 500 tokens | ≤ 800 tokens | 平台工具一行一個；Composio 每個 toolkit 一行 |
+| 平台 MCP 工具定義（`tools/list`） | ≤ 400 tokens | ≤ 600 tokens | 固定 4 個工具：搜尋、說明、呼叫、權限 |
+| 平台 skills 描述 | ≤ 200 tokens | ≤ 400 tokens | 只算 name 與 description；內文要用時才讀 |
+| **合計** | **≤ 1,500 tokens** | **≤ 2,400 tokens** | 每種執行模式各自量測，CI 檢查 |
+| 接上 Composio 工具的影響 | 每個 toolkit ≤ 30 tokens | 0 → 10 個 toolkit 差距 ≤ 300 tokens | `tools/list` 完全不變 |
+| 單次 `tool.describe` | 最多 5 個工具 | — | 只在 bot 要用時讀 |
+| 同一段內容重複出現 | 0 次 | 0 次 | 指令檔與附加提示擇一 |
+| 引擎自帶的系統提示與內建工具 | 量測並記錄 | — | 不在平台控制內；M0 S7 量測後寫在這裡 |
+
 ## 9. 里程碑
 
 | 階段 | 內容 | 完成的判準 |
 |---|---|---|
-| **M0 技術驗證** | [SPIKES.md](./SPIKES.md) 的 6 個前提 | 每項有可重現的小程式與結論，結論寫回相關文件 |
+| **M0 技術驗證** | [SPIKES.md](./SPIKES.md) 的 7 個前提 | 每項有可重現的小程式與結論，結論寫回相關文件 |
 | **M1 單人可用** | 基礎層、identity、messaging、orchestrator、engine、contextpack、gateway、Web UI、PWA | 一人在手機與 Mac 上和 bot 寫程式、做研究，串流流暢 |
 | **M2 多 bot 協作** | bots、群組與 @、分派任務、記憶、files | 主 bot 拆出 3 個子任務給專職 bots 並彙整結果 |
 | **M3 多人與治理** | 系統帳號隔離、governance、credentials、llmproxy、audit、管理頁 | 10 個帳號同時使用；預算控管生效；稽核完整 |

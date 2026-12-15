@@ -108,13 +108,13 @@ L1 基礎層   store  bus  audit  vault  host
 | [files](./modules/files.md) | L2 | 家目錄配置、檔案操作、複製、投遞、索引 | file_index |
 | [credentials](./modules/credentials.md) | L2 | 訂閱登入、API key、Composio key 的登記與取用 | credentials |
 | [governance](./modules/governance.md) | L2 | 團隊與個人政策、預算、用量 | policies, usage |
-| [connectors](./modules/connectors.md) | L2 | Composio 帳號與工具讀寫分類 | connector_accounts, tool_catalog |
+| [connectors](./modules/connectors.md) | L2 | Composio 帳號、工具目錄與讀寫分類 | connector_accounts, tool_catalog, toolkits |
 | [sandbox](./modules/sandbox.md) | L2 | 沙盒的開啟、執行、差異、寫回、銷毀 | sandboxes |
 | [browser](./modules/browser.md) | L2 | 每人一個 ego lite 實例的生命週期、呼叫轉接、登入接手 | browser_instances, handoffs |
 | [scheduler](./modules/scheduler.md) | L2 | 排程與定時觸發；主動式主 bot 的擴充點 | schedules |
 | [notify](./modules/notify.md) | L2 | 把事件變成通知，送到即時串流、Web Push | push_subscriptions, notif_prefs |
 | [gateway](./modules/gateway.md) | L3 | 客戶端的 HTTPS/WS 入口、驗證、即時串流、靜態檔 | event_log |
-| [mcp](./modules/mcp.md) | L3 | bots 的平台工具（alca MCP）與 Composio 轉接 | — |
+| [mcp](./modules/mcp.md) | L3 | bots 的平台工具（alca MCP，工具說明按需載入）與 Composio 轉接 | — |
 | [llmproxy](./modules/llmproxy.md) | L3 | 引擎呼叫模型 API 的本機代理：換 key、計量、預算 | — |
 | [control](./modules/control.md) | L3 | Server App 的本機控制介面 | — |
 
@@ -253,10 +253,17 @@ L1       store   bus   audit   vault   host
 - 領域層回傳帶代碼的錯誤：`code`（例如 `budget_exceeded`）、給人看的訊息 key、給 bot 看的一句說明（告訴它下一步可以怎麼做）。
 - gateway 轉成 HTTP 狀態碼與在地化訊息；mcp 轉成工具結果文字；llmproxy 轉成引擎看得懂的 API 錯誤。
 
-### 6.9 可觀測性
+### 6.9 每次請求的固定內容
+
+模型每次請求都會帶上指令檔、附加提示與工具定義。平台產生的這部分（平台規則、工具目錄、平台 MCP 工具定義、平台 skills 描述）有 token 預算（[GOALS §8.6](./GOALS.md#86-每次請求的固定內容)），由兩個機制維持：
+
+1. **工具說明按需載入**：引擎只掛 alca 一個 MCP server，`tools/list` 固定只有搜尋、說明、呼叫（與 Claude Code 的權限）幾個小工具；指令檔的工具目錄只列名稱與一句話，Composio 只列 toolkit；bot 要用某個工具時才經 `tool.describe` 讀完整說明，`tool.call` 只執行讀過說明的工具。負責模組：mcp（目錄、說明、呼叫）、connectors（Composio 目錄與搜尋）。見 [modules/mcp.md](./modules/mcp.md)、[DECISIONS D18](./DECISIONS.md)。
+2. **組裝時量測**：contextpack 組裝時計算各段的估算 token 數，每段內容只出現一次；CI 的快照測試在超過上限時失敗。負責模組：contextpack。見 [modules/contextpack.md](./modules/contextpack.md#固定內容的預算)。
+
+### 6.10 可觀測性
 
 - 每個模組用結構化 log，欄位包含 `module`、`run_id`、`user_id`。
-- control 提供即時指標：各程序記憶體與 CPU、執行中的 runs、沙盒數、瀏覽器實例數、佇列長度。
+- control 提供即時指標：各程序記憶體與 CPU、執行中的 runs、沙盒數、瀏覽器實例數、佇列長度、每次執行的平台固定內容 token 數與工具說明讀取量。
 - 量化指標（[GOALS.md §8](./GOALS.md#8-量化指標)）各有對應的量測方式，納入 CI 的效能檢查。
 
 ---
@@ -324,7 +331,7 @@ Alca-bots/
 |---|---|
 | 接一個新的引擎（harness） | 在 `engine/adapters/` 實作 `Adapter` 介面，輸出 [engine-events](./contracts/engine-events.md)；在 engine 的選擇表加上對應的模型家族與憑證種類 |
 | 接一個新的模型供應商（API） | 在 llmproxy 的供應商表加一筆：base URL、認證標頭格式、usage 解析器 |
-| 給 bots 新的平台工具 | 在 [mcp-tools.md](./contracts/mcp-tools.md) 定義，在擁有該業務的領域模組實作用例，在 mcp 加上翻譯 |
+| 給 bots 新的平台工具 | 在 [mcp-tools.md](./contracts/mcp-tools.md) 定義（含目錄用的一句話），在擁有該業務的領域模組實作用例，在 mcp 的工具登記表加上它；`tools/list` 不變 |
 | 新的風險分類器 | 在 policy 實作 `Classifier` 介面並註冊 |
 | 新的通知管道 | 在 notify 實作 `Channel` 介面 |
 | 新的沙盒或瀏覽器驅動 | 在 host 的 `Session` 介面下加實作（例如 Linux 的 podman、Chromium） |
