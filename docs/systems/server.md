@@ -2,6 +2,15 @@
 
 > 程式碼：`server/`（Go module）　產出：`alcad`、`alca-helper`、`alca-sessiond`、`ego-browser`（shim）
 
+## 試點部署（M1／M1P）
+
+1. 管理者建立 `_alca` 服務帳號和一個成員專用帳號，準備該成員私有 HOME、引擎登入與版本固定的唯讀工作區／匯入包。M1P 為第二個成員再做一次，應用使用者由主機設定對應到唯一 uid 和工作區。只有 `_alca` 持有應用 SQLite 及登入資料；成員憑證由各成員帳號保存。
+2. 用管理者設定的 LaunchDaemon 啟動 `alcad`（`_alca`）與每位成員一個 `alcad worker`（launchd 的 `UserName` 對應該成員，不需桌面登入）。launchd 管理各 worker 的本機 Unix socket，只有 coordinator 能連；雙向核對 peer uid 與預先設定的對應。Coordinator 透過 [worker 契約](../contracts/rpc.md#成員-worker) 派發工作，由已在正確 uid 下的 worker 開引擎。
+3. 引擎工作以版本固定的 adapter、工作區參照、run／attempt ID 啟動。worker 限定自己帳號的 workspace、設定與必要工具；指令檔放私有暫存，派發連線及服務檔案由 coordinator 和 worker 各自持有。斷線時 worker 收回所屬引擎程序組；worker 留下可校驗的嘗試及程序識別，重啟可確認舊程序退出或完成清理。新 coordinator 先向對應 worker 對帳，再接受該 run 的續跑。
+4. Tailscale Serve 以真 tailnet HTTPS 將手機請求轉到 `alcad` 的 loopback listener；真正的應用身份與房間／交付權限由 Identity 與領域模組檢查。登入使用管理者發給使用者的一次性裝置碼。macOS 真機檢查確認 launchd 帳號、每位成員的可見資料及重啟後的狀態。
+
+自動帳號與 ACL 佈建可在 M3 接 alca-helper；若改用其啟動能力，保留同一個 host／engine 介面及上述實機邊界。以下是加入後續能力的完整部署。
+
 ## 組成
 
 | 執行檔 | 角色 | 執行身分 | 啟動方式 | 常駐記憶體目標 |

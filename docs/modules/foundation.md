@@ -68,6 +68,7 @@ audit_log(id, ts, actor_kind[user|bot|system], actor_user_id, actor_bot_id, acti
 ```
 
 **運作方式**
+- 同一交易才能承諾的跨人交付稽核，由用例擁有者（Sharing）先保存不可變收據。統一稽核索引啟用後，以收據 ID 冪等匯入雜湊鏈；通知遺漏可從擁有者補查，來源收據仍是提交證據。
 - `hash = SHA-256(prev_hash || 本列內容的正規化 JSON)`。`Verify` 從頭重算，可偵測任何竄改。
 - 寫入走 store 的單一寫入協程，保證順序。
 - 每次寫入發出 `audit.appended`，gateway 推給 `target_user_id` 的裝置，讓被查者即時看到。
@@ -118,7 +119,7 @@ type Accounts interface {               // 實作：透過 alca-helper
     SetACL(ctx, path string, acl ACL) error
 }
 
-type Spawner interface {                // 實作：透過 alca-helper
+type Spawner interface {                // 試點：已用成員 uid 啟動的 worker；後期可接 alca-helper
     Spawn(ctx, SpawnSpec) (Process, error)   // 以指定帳號啟動，取回 stdio
 }
 

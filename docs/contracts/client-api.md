@@ -1,7 +1,7 @@
 # 契約：Client API（Web UI ↔ gateway）
 
 基底：`https://alca.<tailnet>.ts.net/api/v1`
-驗證：`Authorization: Bearer <裝置 token>`（配對端點除外）
+驗證：試點手機網頁用同源裝置 session（見下節）；後續原生或其他客戶端可使用 `Authorization: Bearer <裝置 token>`。
 格式：JSON；時間是 RFC 3339；ID 是有前綴的字串（`usr_`、`bot_`、`room_`、`msg_`、`run_`、`task_`、`apr_`、`req_`、`grt_`、`dev_`）。
 
 ## 錯誤格式
@@ -9,11 +9,30 @@
 { "error": { "code": "budget_exceeded", "message_key": "errors.budget_exceeded", "detail": {} } }
 ```
 
+## 手機 Web 契約（M1／M1P）
+
+- **開通**：管理者在 Mac 本機為既有使用者發一次性、限時的裝置碼；手機在私有 HTTPS 頁以 `POST /pair` 的 JSON body 送碼。Identity 兌換後只把不透明 session ID 放進 host-only、`Secure`、`HttpOnly`、`SameSite=Strict` 的 cookie；伺服器端關聯裝置 ID 與使用者、到期與撤銷時間。再次輸入同碼無法再建立裝置；丟失裝置由管理者本機撤銷，也可用有效 session 移除自己的裝置。
+- **授權**：每次請求從 session 得到 principal，再按房間、run 或交付的擁有者授權。寫入動作驗證同源 `Origin`；API 與串流都檢查裝置撤銷。Tailnet 限制可連入網路的裝置，應用身份由 Identity 決定。
+- **回應與重試**：有狀態的操作先提交再回應。撤銷、逾期登入回 `401`；不同內容重用請求鍵回 `409`。無權讀某筆私人資源時沿用不存在的回應。以下路由都相對於 `/api/v1`。
+
+| 路由 | 試點的請求與回應 |
+|---|---|
+| `GET /me`、`GET /rooms` | 顯示當前身分和所屬房間。 |
+| `GET /rooms/{id}/messages`、`GET /runs?room_id=…` | 返回可見訊息的固定 ID/seq、run 的狀態／目前嘗試及已提交的最終訊息 ID。可用最近一頁與活動 run，舊資料另讀。 |
+| `POST /rooms/{id}/messages` | `{client_id, text, workspace_version?}`；未指定時採當下房間登記的版本，並和訊息一起保存。提交後回 `{id, seq}`，重送同內容回同一筆。前端保留該 ID 直到確定送達；最終回覆以訊息 ID 合併。 |
+| `POST /runs/{id}/cancel`、`POST /runs/{id}/resume` | 取消回傳目前狀態，worker 收完程序後顯示已停止。續跑帶 `client_id` 與 `expected_attempt_id`，重試同意圖回同一嘗試；如需改用原快照開新回合，先請人確認。 |
+| `GET /stream` | 同源 cookie 認證的 HTTP 串流，`Content-Type: application/x-ndjson`，停用快取。逐行 JSON：`ready`、`refresh`（資源類別）、`run.delta`（run、attempt、片段序號、文字）及心跳。先完成訂閱才送 `ready`；失效時關閉串流。 |
+| `GET /access-requests`、`POST /access-requests`（M1P） | 只列與目前身份相關的請求。建立帶 `client_id`、對象、用途及可選的來源 run ID。來源 run 只在請求者的畫面用來返回工作。 |
+| `POST /access-requests/{id}/decide`、`POST /access-requests/{id}/cancel`（M1P） | 本人作決定，核准用 multipart 帶固定決定鍵與自己確認的檔案；請求者可撤回待決項。回應原本或新提交的終態，內容不同的核准重送回衝突。 |
+| `GET /deliveries/{id}`（M1P） | Sharing 重新驗證 session 對應的請求者與交付 ID，追加授權下載收據再回檔。以附件下載回應、停用共用快取，不揭露主機路徑。 |
+
+**重連**：先收 `ready` 再讀訊息、run 及適用的收件匣。快照請求飛行中收到 `refresh` 就再讀一次，維持單一進行中的刷新以避免舊回應蓋掉新狀態。喚醒或串流片段丟失時，頁面回前景和定期刷新照樣讀到最終狀態；缺片段就停止拼接該段臨時預覽，以持久的最終訊息取代。登出與撤銷後清掉客戶端的舊資料。
+
 ## REST 資源
 
 | 資源 | 方法 | 說明 | 需要的能力 | 用例所在模組 |
 |---|---|---|---|---|
-| `/pair` | POST | 用配對碼配對，回傳裝置 token | — | identity |
+| `/pair` | POST | 用配對碼配對，手機 Web 設定裝置 session；其他客戶端使用自己的裝置 token | — | identity |
 | `/me` | GET | 我的資料、角色、有效政策摘要 | 任一 | identity、governance |
 | `/devices` | GET, DELETE `/{id}` | 我的裝置、撤銷 | 任一 | identity |
 | `/devices/pair-code` | POST | 產生新增裝置用的配對碼 | 任一 | identity |
@@ -57,7 +76,9 @@
 | `/admin/users/{id}/query` | POST | 管理員查詢（開 admin_query 房間） | `admin.read` | sharing |
 | `/admin/connectors/tools` | GET, PATCH | 工具讀寫分類 | `admin.manage` | connectors |
 
-## 即時串流（`GET /stream`，WebSocket）
+## 完整平台：即時串流（`GET /stream`，WebSocket）
+
+啟用事件重播後可協商 WebSocket；瀏覽器沿用有效的同源 session cookie，升級時檢查 `Origin`，後續持續檢查撤銷。REST 與第一版 HTTP 串流可各自保持相容。
 
 **客戶端 → 伺服器**
 | 訊息 | 說明 |

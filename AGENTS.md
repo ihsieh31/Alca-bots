@@ -13,6 +13,8 @@
 5. [docs/STAGES.md](docs/STAGES.md)：目前階段，以及這個階段可以實作哪些模組。
 6. [docs/TESTING.md](docs/TESTING.md)：三種測試、哪些整合一定要接真程式、怎麼回報主機驗證。
 
+7. [docs/LEAN-PILOT.md](docs/LEAN-PILOT.md)：第一條可用流程、資料擁有者、恢復與雙人交接。
+
 ## 程式放在哪裡
 | 要做的事 | 位置 |
 |---|---|
@@ -25,7 +27,7 @@
 | Mac 原生能力（只在伺服器主機的 Mac App） | `apps/macos/Alca/`，並在 `web/src/bridge/` 加對應方法；網頁版要有同名的替代做法 |
 
 ## 加一個功能的步驟
-1. **確認在目前階段的範圍內**：對照 [STAGES.md](docs/STAGES.md) 的範圍表。不在範圍內的模組只留 stub，不實作。
+1. **確認在目前階段的範圍內**：對照 [STAGES.md](docs/STAGES.md) 的範圍表。以目前要驗證的使用路徑組裝小介面；需要新能力時一起更新階段與驗收。
 2. **找出擁有它的模組**：看模組地圖的「一句話職責」。一個用例放在擁有那份業務的模組裡。
 3. **先改文件**：更新該模組的文件；如果改到模組之間交換的資料，更新 `docs/contracts/` 的契約。
 4. **實作用例**：在領域模組寫用例；需要別的模組的能力時，依層次往下匯入；需要上層的能力時，在自己的模組定義一個小介面，在 `cmd/alcad` 注入實作；「事情發生後別人要反應」的情況，發一個 bus 事件（先登記在 events.md）。
@@ -39,22 +41,19 @@
 - **反應用事件**：發出者把狀態存在自己的表裡，事件用來通知，不帶命令。[contracts/events.md](docs/contracts/events.md) 是事件的唯一來源；要發或要聽一個事件，先改那張表，再改 `bus/registry.go` 與模組文件。模組只拿到 `bus.For("<模組名>")` 的用戶端，沒登記的發佈與訂閱會被拒絕。
 - **資料透過擁有者存取**：每張表屬於一個模組，其他模組呼叫它的介面。
 - **新規則放擁有它的模組，不放 orchestrator**：orchestrator 只做排程與串接（排隊、併發、啟動與續跑、迴圈防護的計數）。誰該回應、能不能做、誰看得到、上限多少，放在擁有那份資料的模組，orchestrator 只加一行呼叫。對照表見 [orchestrator 的職責邊界](docs/modules/orchestrator.md#職責邊界)。審查時看到 orchestrator 裡出現這類判斷，請移到擁有者。
-- CI 的 `server/tools/archcheck` 會依 §4.2 驗證匯入方向，依 events.md 驗證事件的發出者、訂閱者與模組文件，依 [STAGES.md](docs/STAGES.md) 驗證後面階段的模組只有 stub，依 [TESTING.md](docs/TESTING.md) 驗證假程式只被單元測試匯入；新增模組或事件時同步更新那些表。
+- CI 的 `server/tools/archcheck` 會依 §4.2 驗證匯入方向，依 events.md 驗證事件的發出者、訂閱者與模組文件，依 [STAGES.md](docs/STAGES.md) 確認啟用流程與檢查範圍，依 [TESTING.md](docs/TESTING.md) 驗證假程式只被單元測試匯入；新增模組或事件時同步更新那些表。
 
 ## 分階段實作
-- 只實作 [STAGES.md](docs/STAGES.md) 「目前階段」那一列的模組與範圍。一個 PR 只做目前階段的事。
-- 後面階段的模組，只在目前階段的套件匯入它時建 stub：只有 `stub.go`，函式只回傳固定的保守值或 `ErrNotInStage`，不放業務邏輯、資料表、事件、背景協程。
-- 保守值讓目前階段做不下去時，改 STAGES.md 的範圍表並在 DECISIONS 記理由，不要在 stub 裡加判斷。
-- 階段完成看 GOALS §9 的判準在 Mac mini 上用 `make verify-host` 通過，不看程式寫完沒有。「目前階段」那一行只由使用者合併的換階段 PR 修改。
+
+先完成 [STAGES.md](docs/STAGES.md) 目前階段對應的使用路徑，再用 `make verify-host` 交付 [GOALS §9](docs/GOALS.md#9-里程碑) 的真機報告，給使用者審查階段調整。M0 用根目錄驗證入口跑 spike；M1 開始加產品與架構檢查。
 
 ## 測試一定接真程式
-- Claude Code、Codex、Apple container、ego lite、tsnet、Web Push 的整合測試是主機測試（`server/hosttests/`，build tag `host`），在伺服器主機上接真的程式與裝置執行，細節見 [TESTING.md](docs/TESTING.md)。
-- 外部程式的假版本只能是 `server/internal/fakes/` 的重播器，照真程式的錄製檔回放，只給單元測試用；不要自己寫會回「成功」的假 CLI 讓測試通過。
-- 改到真程式整合的 PR 附上 `verify/reports/` 的報告（真實輸出、程式版本）；沒有主機權限時把 PR 標上 `needs-host`，不說整合測試通過。
+
+在 [TESTING.md](docs/TESTING.md) 找出本次涉及、已啟用的外部整合，在真主機接實際工具和裝置驗證。使用錄製契約驗證 adapter 解析；使用真 SQLite 在 CI 驗證資料提交與恢復。附上 `verify/reports/` 的清理版結果；沒有主機權限就標 `needs-host`、列尚未執行的案例。
 
 ## 輕量化的做法
 - 程序用到才開、閒置就關：引擎程序、ego lite 實例、沙盒都依這個模式設計。
-- 背景工作用事件或計時器喚醒，避免固定間隔輪詢。
+- 背景工作先用事件或計時器喚醒；需要可靠恢復的流程從擁有者資料補查，依驗收設定間隔。
 - 每次模型請求都會帶的固定內容（平台規則、工具目錄、工具定義、skill 描述）有 token 預算（[GOALS §8.6](docs/GOALS.md#86-每次請求的固定內容)）：工具的詳細說明放在 `tool.describe` 才讀得到的地方，不放進指令檔或 `tools/list`。
 - 新增第三方套件前，先確認標準函式庫或既有套件能否做到；Go 直接相依維持在 15 個以內。
 - 前端維持效能預算（首次載入 ≤ 200KB）；新功能放在自己的 `features/` 資料夾並按需載入。

@@ -6,6 +6,12 @@
 ## 職責
 處理所有「跨人」的事：團隊可見內容、問別人的主 bot（訪客問答）、檔案存取請求、授權、管理員存取。每一次跨人行為都寫入稽核。
 
+## 試點：請求、交付和稽核收據
+
+M1P 先做「A 請求 → B 選擇並上傳要提供的檔案 → A 下載並回到自己的工作」。具體使用步驟見 [雙人試點](../LEAN-PILOT.md#3-雙人試點從選檔到回到工作)。Sharing 擁有 `access_requests`、每次核准的一個 `delivery`（內容、雜湊、顯示檔名、接收者、request_id）與追加式 `access_receipts`。建立請求帶 `client_id`，核准帶決定鍵；同一待決請求的核准、拒絕、逾期與撤回以條件更新競爭，提交後才發通知。核准在自己的交易寫請求狀態、已選定版本與收據，重送只找回原投遞。
+
+下載用 `delivery_id`，由 Sharing 重新確認是原請求者，先記授權下載收據再回傳附件。來源 run 先在 requester 所屬房間授權，回給對方的請求不附該房間或 run 資料。統一 Audit 功能加入時按收據 ID 補讀去重，既有交付在資料庫提交時就已有稽核證據。以下是增加授權型態、平台檔案庫與 bot 交接後的完整介面。
+
 ## 擁有的資料
 ```
 access_requests(id, requester_user_id, requester_bot_id, owner_user_id, description, paths_json,
@@ -83,7 +89,7 @@ type AdminRunner interface {           // orchestrator 實作，組裝層轉接
    - **until**：在期限內（1、7、30 天），請求者的 bots 可以用 `Fetch` 再取授權範圍內的檔案。
    - **standing**：長期白名單，直到撤銷。
 3. 核准後請 files 把選定檔案以 clonefile 投遞到請求者的 `inbox/<owner>/<request_id>/`（唯讀）。
-4. 寫稽核；發出 `access.resolved`（orchestrator 續跑請求者的 bot）。
+4. 提交交付狀態及不可變的 Sharing 收據，再發出 `access.resolved`；已啟用模型交接時，Orchestrator 利用通知補查這個結果。
 5. `Fetch`：確認有有效授權且路徑在範圍內 → 投遞 → 寫稽核。
 6. `RevokeGrant`：之後的 `Fetch` 停止生效；已投遞的複本留在請求者的 inbox，UI 會清楚告知擁有者這一點。
 7. 請求 7 天沒有決定 → `expired`。

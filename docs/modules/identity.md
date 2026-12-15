@@ -3,6 +3,10 @@
 > 層：L2 ｜ 層次：1 ｜ 套件：`server/internal/domain/identity`
 > 匯入：L1（store、audit、vault、host） ｜ 被誰使用：幾乎所有模組與全部邊界層
 
+## 手機裝置（M1／M1P）
+
+管理者在主機為已設的使用者發一次性開通碼，Identity 在同一交易兌換碼並建立裝置 session；保留服務端驗證值與撤銷、到期狀態。Gateway 在私有 HTTPS 設定同源 cookie，REST 及串流依最新的 session 狀態驗證，再交給各領域處理資源授權。撤銷後串流也關閉。瀏覽器的具體契約見 [Client API](../contracts/client-api.md#手機-web-契約m1m1p)。M1P 沿原路新增第二個身份並對應第二個 OS 帳號。
+
 ## 職責
 管理「誰」：使用者、角色、裝置、配對；並把每個呼叫者（人、bot、本機服務）辨識成帶有能力集合的 `Principal`。
 

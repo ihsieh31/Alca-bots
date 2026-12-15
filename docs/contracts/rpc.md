@@ -2,6 +2,16 @@
 
 本機程序之間都用 unix socket，訊息格式是長度前綴的 JSON（4 bytes 大端序長度 + JSON）。請求帶 `id`、`method`、`params`；回應帶 `id`、`result` 或 `error{code, message}`。
 
+## 成員 worker
+
+試點以 launchd 將同一個 `alcad worker` 執行在該成員的 uid 下。每位成員的 socket 由主機配置且限制連線者；Coordinator 驗證 worker UID，worker 驗證對端是 `_alca`。RPC 只傳選定 adapter 可以辨識的參照；worker 依自己配置解析工作區，不由其他使用者或模型決定 OS 身分或啟動參數。
+
+| method | params | result / 行為 |
+|---|---|---|
+| `worker.status` | — | 啟動版本、成員識別、活動 attempt；在允許啟動新嘗試前用於釐清程序狀態。 |
+| `worker.start` | run_id、attempt_id、workspace_version、bundle、resume_ref? | worker 驗證參照後啟動已設定的引擎，同一已接受的 attempt 重送返回原狀態；標準事件沿同連線回傳。 |
+| `worker.cancel` | run_id、attempt_id | 通知引擎並收回程序組，回報「終止中／已停止」；連線失效也收回所屬嘗試。 |
+
 ## alca-helper
 
 socket：`/var/run/alca/helper.sock`（root 擁有，只允許 `_alca` 連線，以 `getpeereid` 檢查）
@@ -33,7 +43,7 @@ socket：`ALCA_DATA/run/sessiond.sock`（主控台帳號擁有，只允許 `_alc
 | `browser.screencast.close` | stream_id | — |
 | `ping` | — | version, session_user |
 
-`browser.start` 的 `endpoint` 格式依 M0 S1 結果定案。
+`browser.start` 的 `endpoint` 格式依 S1 結果定案。
 
 ## browser shim
 

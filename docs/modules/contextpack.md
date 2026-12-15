@@ -67,11 +67,11 @@ type ToolCatalog interface {             // mcp 實作，見 modules/mcp.md 的�
 - **每段內容只出現一次**：平台規則、工具目錄、身分只寫在指令檔。`AppendPrompt` 只放指令檔沒有、這次執行才有的內容（例如 guest 模式的提問者是誰）；沒有就不帶。
 - persona、USER.md、TEAM.md、memory.md、房間資訊由使用者或 bot 撰寫，不算平台固定內容；memory.md 沿用 8KB 上限。
 - `Build` 依 `EstimateTokens` 計算 `FixedTokens`；超過上限時仍照常組裝，但寫一筆警告 log，CI 的快照測試則直接失敗。
-- 引擎自帶的系統提示與內建工具（Claude Code、Codex 本身）不在平台控制內，不算進預算；M0 S7 量測一次，數字寫進 GOALS §8.6 的說明。
+- 引擎自帶的系統提示與內建工具（Claude Code、Codex 本身）不在平台控制內，不算進預算；S7 量測一次，數字寫進 GOALS §8.6 的說明。
 
 ### 回合輸入
-- 「自你上次在這個房間發言以來的新訊息」，用 `messaging.Since` 取得，上限 8k tokens（以字數估算）。超過的部分以「還有 N 則較早訊息，可用 room.history 讀取」帶過。
-- 續跑時，輸入是結果本身（核准結果、檔案位置、子任務結果）。
+- 人類訊息觸發時，用 `trigger_seq` 查該房當時可見的歷史，確保觸發訊息完整出現在主要輸入；在 8k token 歷史預算內選取較早的內容。把工作區版本、指令、選定片段與摘要固化為該 run 的輸入快照，續跑重用它，不依當下最新 bot 回覆拉出另一批訊息。房間歷史工具啟用後可列出較早內容的參照。
+- 手動續跑沿用原快照，已確認可恢復的引擎 checkpoint 可接回原回合。因新資料或自動交接而繼續，附上該次新的結果或已授權參照。
 - 引擎或憑證切換後的第一個回合，附上房間近況摘要（最近 20 則訊息的節錄）。
 
 ### 模式差異
@@ -86,7 +86,7 @@ type ToolCatalog interface {             // mcp 實作，見 modules/mcp.md 的�
 - 分派任務帶有程式專案時，呼叫 `files.CreateWorktree(user, repo, taskID)` 取得 `projects/<repo>/.worktrees/<task>`；同一個任務再次組裝時沿用同一個目錄。orchestrator 只傳入任務資訊。
 
 ### 寫入
-`Bundle` 由 engine 在啟動前寫進 `<home>/.alca/runs/<run>/` 與工作目錄；執行結束後保留 run 目錄 7 天以便除錯。
+`Bundle` 由 engine 在啟動前寫到成員私有的 `<home>/.alca/runs/<run>/<attempt>/`，將該目錄中的指令指定給 adapter；工作目錄仍是 Files 提供的唯讀版本，或日後明確授權的暫存／工作樹。依資料保留政策清理私有檔案，除錯用的公開案例使用合成資料。
 
 ## 擴充點
 - 主動式主 bot：加一種模式，帶入觸發它的事件摘要。

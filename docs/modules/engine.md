@@ -3,6 +3,10 @@
 > 層：L2 ｜ 層次：5 ｜ 套件：`server/internal/domain/engine`（轉接器在 `engine/adapters/<name>`）
 > 匯入：credentials、governance、policy ｜ 被誰使用：orchestrator
 
+## 試點 adapter
+
+先實作 M0 選定且驗過登入、限制及續接的一個 adapter。由 [成員 worker](../contracts/rpc.md#成員-worker) 啟動引擎，將本 run 的快照材料和該次嘗試的指令目錄傳給 adapter，事件帶 run／attempt ID。worker 回報取消是否已收完程序，並在失去 coordinator 時收回該程序組；checkpoint 只提供給已經授權續跑的同一 run。新增 adapter 與啟用後面工具時，各自重驗對應 [SPIKES](../SPIKES.md)。
+
 ## 職責
 決定這次執行用哪個引擎與哪份憑證（Plan）；以成員的系統帳號啟動、管理、回收引擎程序（Supervisor）；把不同引擎的輸出轉成同一套正規化事件（Adapter）。
 
@@ -50,7 +54,7 @@ type Adapter interface {        // 每種引擎一個實作
 - 同一個 (bot, room) 換了引擎或憑證來源時，開新 session，並請 contextpack 把房間近況以摘要帶入。
 
 ### Supervisor：程序管理
-- 透過 `host.Spawner` 以 `alca-<name>` 帳號啟動。
+- 透過 `host.Spawner` 以 `alca-<name>` 帳號啟動；試點走以該 UID 執行的成員 worker。
 - **Claude Code**：每次執行一個程序；回合結束後保留 120 秒接收追加輸入（熱），之後結束；下次用 `--resume` 冷啟動。
 - **Codex**：每個「使用者 × 憑證來源」一個 `codex app-server` 程序，承載該來源下所有 bots 的 thread；沒有執行中的 turn 超過 120 秒就結束。
 - 卡住偵測：5 分鐘沒有任何事件 → `Interrupt` → 30 秒後強制結束。
@@ -68,14 +72,14 @@ claude -p --input-format stream-json --output-format stream-json --verbose
 - 環境：`CLAUDE_CONFIG_DIR=<home>/.claude`。
   - 訂閱：`CLAUDE_CODE_OAUTH_TOKEN` 由 credentials 提供。
   - API：`ANTHROPIC_BASE_URL=http://127.0.0.1:7781/anthropic`，`ANTHROPIC_API_KEY=<run token>`。
-- `mcp.json` 只有一個 server：`alca`（`type: http`、url 指向 `/mcp/alca`、帶 run token，`alwaysLoad: true`）。它只有 4 個小工具（[contracts/mcp-tools.md](../contracts/mcp-tools.md#引擎看到的工具)），常駐載入比經 Claude Code 的 tool search 再多一次往返更省；平台工具與 Composio 工具由平台的工具目錄按需載入，不經 Claude Code 的 tool search。`ENABLE_TOOL_SEARCH` 維持預設，讓 Claude Code 自己的非核心內建工具照常延遲載入。`alwaysLoad` 的欄位位置與效果由 M0 [S7](../SPIKES.md#s7) 確認。
+- `mcp.json` 只有一個 server：`alca`（`type: http`、url 指向 `/mcp/alca`、帶 run token，`alwaysLoad: true`）。它只有 4 個小工具（[contracts/mcp-tools.md](../contracts/mcp-tools.md#引擎看到的工具)），常駐載入比經 Claude Code 的 tool search 再多一次往返更省；平台工具與 Composio 工具由平台的工具目錄按需載入，不經 Claude Code 的 tool search。`ENABLE_TOOL_SEARCH` 維持預設，讓 Claude Code 自己的非核心內建工具照常延遲載入。`alwaysLoad` 的欄位位置與效果由 [S7](../SPIKES.md#s7) 確認。
 - `settings.json` 放行 R0、R1 類的常見工具樣式，以及 `mcp__alca__tool.search`、`mcp__alca__tool.describe`、`mcp__alca__tool.call`（把關在平台端：`tool.call` 進入領域用例與 Composio 轉接時判斷）；其餘經 `mcp__alca__permission` 交給 policy。
 - 指令檔：工作目錄的 `CLAUDE.md`（內容與 `AGENTS.md` 相同，由 contextpack 產生）。
 
 ### Codex 轉接器
 - 環境：`CODEX_HOME=<home>/.codex`；alcad 產生 `config.toml`：
   - `model_providers.alca_<provider>` 指向 `http://127.0.0.1:7781/<provider>`，金鑰填 run token；
-  - 只有 `mcp_servers.alca`，指向 `http://127.0.0.1:7780/mcp/alca`；Composio 經 alca 的 `tool.call` 使用，不另外掛 server。alca 的 3 個工具（Codex 不用 `permission`）不需 Codex 另外詢問核准，把關在平台端；對應的設定鍵與 Codex 是否延遲載入 MCP 工具，由 M0 [S7](../SPIKES.md#s7) 確認；
+  - 只有 `mcp_servers.alca`，指向 `http://127.0.0.1:7780/mcp/alca`；Composio 經 alca 的 `tool.call` 使用，不另外掛 server。alca 的 3 個工具（Codex 不用 `permission`）不需 Codex 另外詢問核准，把關在平台端；對應的設定鍵與 Codex 是否延遲載入 MCP 工具，由 [S7](../SPIKES.md#s7) 確認；
   - `sandbox_mode = "workspace-write"`，網路開啟；`approval_policy = "untrusted"`。
 - 對應：(bot, room) ↔ thread；一次執行 ↔ 一個 turn。
 - app-server 的核准請求 → `policy.Decide` → 回覆 app-server。

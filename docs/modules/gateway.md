@@ -3,6 +3,10 @@
 > 層：L3 邊界層 ｜ 套件：`server/internal/edge/gateway`
 > 匯入：全部 L2 模組（只呼叫公開介面）、L1 ｜ 對外：tsnet 的 443
 
+## 試點實作（M1／M1P）
+
+把手機 Web UI、REST 和 HTTP 串流放同一個 HTTPS origin。主機 Tailscale Serve 將私網 HTTPS 轉到 alcad 的 loopback listener；gateway 依 Identity 的瀏覽器裝置 session 認人、依領域用例授權，和 Tailscale 節點與 HTTP 代理標頭分開。先由記憶體通知 `refresh`／`run.delta`，查詢結果以 Messaging、Orchestrator、Sharing 所保存的資料為準；重連順序、撤銷與下載見 [M1／M1P Client API](../contracts/client-api.md#手機-web-契約m1m1p)。以下是需要跨裝置重播、推播或其他客戶端時的完整版本。
+
 ## 職責
 客戶端（Web UI、Mac App）的唯一入口：在 tailnet 上提供 HTTPS 與 WebSocket，驗證裝置，把 REST 請求翻譯成領域層的用例呼叫，把事件即時推給客戶端，並提供 Web UI 的靜態檔案。
 
@@ -33,9 +37,9 @@ event_log(user_id, ev_seq, ts, type, payload_json)      -- 客戶端補齊用，
 
 ### 驗證
 每個請求：
-1. 讀 `Authorization: Bearer <裝置 token>`；
+1. 讀裝置 session cookie（同源瀏覽器）或 `Authorization: Bearer <裝置 token>`（其他客戶端）；
 2. 用 tsnet `WhoIs` 取得來源節點；
-3. 呼叫 `identity.AuthenticateDevice(token, node)` 取得 `Principal`；
+3. 呼叫 Identity 驗證裝置，取得 `Principal`；僅在網路層的節點有可驗證來源時才另用該資訊。
 4. 檢查路由宣告的能力。
 
 配對端點（`POST /api/v1/pair`）不需要 token，以配對碼驗證，並依來源 IP 限流。
