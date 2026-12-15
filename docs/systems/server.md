@@ -4,7 +4,7 @@
 
 ## M1 的部署
 
-M1 就用最終的帳號模型：`alcad` 以 `_alca` 執行；`alca-helper` 是唯一的 root 程序，負責建帳號、設 ACL、啟動與停止成員 worker；引擎由各成員自己的 worker 以成員 uid 開。之後的階段只加新的 helper 操作與新的部署元件，不改這套邊界。
+M1 就用最終的帳號模型：`alcad` 以 `_alca` 執行；`alca-helper` 是唯一的 root 程序，負責建帳號、設 ACL、啟動與停止成員 worker；引擎由各成員自己的 worker 以成員 uid 開。之後的階段加新的 helper 操作與新的部署元件；這套邊界屬於[核心機制](../STAGES.md#核心機制)，改動既有行為要先經使用者核准。
 
 1. 安裝程式建立 `_alca` 服務帳號，用 LaunchDaemon 啟動 `alcad`（`_alca`，KeepAlive）與 `alca-helper`（root）。只有 `_alca` 持有應用 SQLite、vault 與 audit；成員的引擎登入資料由各成員帳號或 vault 保存。
 2. 主機管理者在終端機以 `alcad` 的 control socket 建立擁有者（`bootstrap.create_owner`），取得擁有者的一次性開通碼。

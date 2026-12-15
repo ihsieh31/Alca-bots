@@ -15,7 +15,7 @@
 
 ## alca-helper
 
-socket：`/var/run/alca/helper.sock`（root 擁有，只允許 `_alca` 連線，以 `getpeereid` 檢查）。M1 起就有。helper 不以別的帳號代開任意程序；以成員身分執行的都是該成員的 worker。後面階段只加新 method（例如 M4 的 `_alca_guest`），不改既有 method 的參數與語意。
+socket：`/var/run/alca/helper.sock`（root 擁有，只允許 `_alca` 連線，以 `getpeereid` 檢查）。M1 起就有。helper 不以別的帳號代開任意程序；以成員身分執行的都是該成員的 worker。後面階段加新 method（例如 M4 的 `_alca_guest`）；helper 屬於[核心機制](../STAGES.md#核心機制)，改既有 method 的參數與語意要先經使用者核准。
 
 | method | params | result | 說明 |
 |---|---|---|---|
