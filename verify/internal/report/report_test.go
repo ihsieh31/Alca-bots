@@ -16,9 +16,21 @@ func TestCleanTextRemovesPrivateDataAndTruncates(t *testing.T) {
 	}{
 		{
 			name: "private paths",
-			in:   "讀取 /Users/alice/secret.txt 與 /home/bob/work 以及 ~/notes，還有 /private/var/tmp/x",
-			want: []string{"<private-path>", "<home>"},
-			deny: []string{"/Users/", "/home/", "~/notes", "/private/"},
+			in:   "讀取 /Users/alice/secret.txt 與 /home/bob/work，還有 /private/var/tmp/x",
+			want: []string{"<private-path>"},
+			deny: []string{"/Users/", "/home/", "/private/"},
+		},
+		{
+			name: "tilde path",
+			in:   "筆記在 ~/notes/todo.txt",
+			want: []string{"<home>"},
+			deny: []string{"~/notes", "todo.txt"},
+		},
+		{
+			name: "private paths with spaces and quotes",
+			in:   `alice@example.com 讀取 "/Users/alice/Client Acme/payroll.csv" 與 '/Users/bob/My Folder/secret.txt' 還有 /Users/carol/Client Files/report.pdf`,
+			want: []string{"<private-path>", "<redacted>"},
+			deny: []string{"/Users/", "Client Acme", "My Folder", "payroll.csv", "secret.txt", "report.pdf", "alice@example.com"},
 		},
 		{
 			name: "tokens and emails",
@@ -90,17 +102,18 @@ func TestBuildAndRenderReportPassesCheck(t *testing.T) {
 		Commit:   "E24F9FD30EFB9D2DB67D9F3A44ECB0E4BEA5D9BA",
 		Device:   "Mac14,2",
 		OS:       "macOS 26.6.2 (arm64)",
-		Programs: "claude 2.1.9 (Claude Code)",
+		Programs: "engine 2.1.9 (Claude Code) sha256 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef build OK",
 		TimeUTC:  "2026-12-16T15:00:00Z",
 	}
 	entries := []LogEntry{
-		{Kind: "RESULT", ID: "M0-1", Status: "PASS", Detail: "完成，路徑 /Users/alice/secret.txt"},
+		{Kind: "RESULT", ID: "M0-1", Status: "PASS", Detail: "完成，路徑 /Users/alice/Client Acme/secret.txt"},
 		{Kind: "MEASURE", ID: "M0-1", Name: "first_event_s", Value: "1.234", Unit: "s"},
-		{Kind: "RESULT", ID: "M0-2", Status: "INFO", Detail: "缺少測試帳號 alcaspike-a"},
+		{Kind: "MEASURE", ID: "M0-1", Name: "bad value", Value: "12abc", Unit: "s"},
+		{Kind: "RESULT", ID: "M0-2", Status: "INFO", Detail: "缺少測試帳號 alcaspike-a；請執行 sudo spikes/setup-users.sh"},
 		{Kind: "RESULT", ID: "M0-3", Status: "FAIL", Detail: "續接回覆不含前一回合內容"},
-		{Kind: "RESULT", ID: "M0-4", Status: "SKIP", Detail: "沒有真 iPhone"},
+		{Kind: "RESULT", ID: "M0-4", Status: "SKIP", Detail: "m0_1_not_passed"},
 	}
-	r := Build(meta, entries)
+	r := Build(meta, entries, M05Pass)
 	if r.Meta.Commit != "e24f9fd30efb9d2db67d9f3a44ecb0e4bea5d9ba" {
 		t.Errorf("commit = %q, want lowercase full hash", r.Meta.Commit)
 	}
@@ -108,31 +121,86 @@ func TestBuildAndRenderReportPassesCheck(t *testing.T) {
 	for _, c := range r.Cases {
 		byID[c.ID] = c
 	}
-	if byID["M0-1"].Status != StatusPass || strings.Contains(byID["M0-1"].Observation, "/Users/") {
-		t.Errorf("M0-1 = %#v, want PASS with cleaned observation", byID["M0-1"])
+	if byID["M0-1"].Status != StatusPass || byID["M0-1"].Reason != ReasonPassed {
+		t.Errorf("M0-1 = %#v, want PASS/passed", byID["M0-1"])
 	}
 	if len(byID["M0-1"].Measures) != 1 {
-		t.Errorf("M0-1 measures = %#v, want 1", byID["M0-1"].Measures)
+		t.Errorf("M0-1 measures = %#v, want 1 numeric measure", byID["M0-1"].Measures)
 	}
-	if byID["M0-2"].Status != StatusNotRun || byID["M0-2"].NotRunReason != "缺少測試帳號 alcaspike-a" {
-		t.Errorf("M0-2 = %#v, want 未執行 with INFO reason", byID["M0-2"])
+	if byID["M0-2"].Status != StatusNotRun || byID["M0-2"].Reason != ReasonMissingTestAccount {
+		t.Errorf("M0-2 = %#v, want 未執行/missing_test_account", byID["M0-2"])
 	}
-	if byID["M0-3"].Status != StatusFail {
-		t.Errorf("M0-3 status = %q, want FAIL", byID["M0-3"].Status)
+	if byID["M0-3"].Status != StatusFail || byID["M0-3"].Reason != ReasonCheckFailed {
+		t.Errorf("M0-3 = %#v, want FAIL/check_failed", byID["M0-3"])
 	}
-	if byID["M0-4"].Status != StatusNotRun || byID["M0-4"].NotRunReason != "沒有真 iPhone" {
-		t.Errorf("M0-4 = %#v, want 未執行 with SKIP reason", byID["M0-4"])
+	if byID["M0-4"].Status != StatusNotRun || byID["M0-4"].Reason != ReasonM01NotPassed {
+		t.Errorf("M0-4 = %#v, want 未執行/m0_1_not_passed", byID["M0-4"])
 	}
-	if byID["M0-5"].Status != StatusPass {
-		t.Errorf("M0-5 status = %q, want PASS", byID["M0-5"].Status)
+	if byID["M0-5"].Status != StatusPass || byID["M0-5"].Reason != ReasonPassed {
+		t.Errorf("M0-5 = %#v, want PASS/passed", byID["M0-5"])
 	}
 
 	rendered := Render(r)
 	if problems := Check(rendered); len(problems) != 0 {
 		t.Fatalf("generated report failed Check: %v\n%s", problems, rendered)
 	}
-	if !strings.Contains(rendered, "- 量測: first_event_s=1.234 s") {
-		t.Errorf("rendered report missing measure:\n%s", rendered)
+	for _, want := range []string{
+		"- 原因: missing_test_account",
+		"- 原因: check_failed",
+		"- 原因: m0_1_not_passed",
+		"- 量測: first_event_s=1.234 s",
+	} {
+		if !strings.Contains(rendered, want) {
+			t.Errorf("rendered report missing %q:\n%s", want, rendered)
+		}
+	}
+	for _, deny := range []string{"/Users/", "Client Acme", "secret.txt", "alcaspike-a", "續接回覆", "12abc"} {
+		if strings.Contains(rendered, deny) {
+			t.Errorf("rendered report leaked free text %q:\n%s", deny, rendered)
+		}
+	}
+}
+
+func TestBuildM05States(t *testing.T) {
+	meta := Meta{Commit: "e24f9fd", Device: "Mac14,2", OS: "macOS 26.6.2 (arm64)", Programs: "engine 2.1.9 build OK", TimeUTC: "2026-12-16T15:00:00Z"}
+	for _, tc := range []struct {
+		m05        string
+		wantStatus string
+		wantReason string
+	}{
+		{M05Pending, StatusNotRun, ReasonPendingCheck},
+		{M05Pass, StatusPass, ReasonPassed},
+		{M05Fail, StatusFail, ReasonCheckFailed},
+	} {
+		r := Build(meta, nil, tc.m05)
+		var got CaseResult
+		for _, c := range r.Cases {
+			if c.ID == "M0-5" {
+				got = c
+			}
+		}
+		if got.Status != tc.wantStatus || got.Reason != tc.wantReason {
+			t.Errorf("Build(m05=%s) M0-5 = %s/%s, want %s/%s", tc.m05, got.Status, got.Reason, tc.wantStatus, tc.wantReason)
+		}
+		if problems := Check(Render(r)); len(problems) != 0 {
+			t.Errorf("Build(m05=%s) failed Check: %v", tc.m05, problems)
+		}
+	}
+}
+
+func TestBuildSanitizesMetaVersionString(t *testing.T) {
+	r := Build(Meta{
+		Commit:   "e24f9fd",
+		Device:   "Mac14,2",
+		OS:       "macOS 26.6.2 (arm64)",
+		Programs: "claude 2.1.9; /Users/alice/bin/claude; sha256 abc:def alice@example.com",
+		TimeUTC:  "2026-12-16T15:00:00Z",
+	}, nil, M05Pass)
+	if strings.ContainsAny(r.Meta.Programs, `;/:@`) {
+		t.Errorf("programs contains disallowed characters: %q", r.Meta.Programs)
+	}
+	if problems := Check(Render(r)); len(problems) != 0 {
+		t.Errorf("sanitized report failed Check: %v", problems)
 	}
 }
 
@@ -154,6 +222,8 @@ func TestCheckInvalidSamples(t *testing.T) {
 		{"invalid-missing-case.md", "缺少案例：M0-2"},
 		{"invalid-status.md", "狀態值不合法"},
 		{"invalid-private-path.md", "私有路徑"},
+		{"invalid-private-path-space.md", "私有路徑"},
+		{"invalid-email.md", "電子郵件"},
 		{"invalid-token.md", "token/key"},
 		{"invalid-code-block.md", "程式碼區塊"},
 		{"invalid-terminal-output.md", "終端輸出"},
@@ -175,6 +245,21 @@ func TestCheckInvalidSamples(t *testing.T) {
 				t.Errorf("problems = %v, want substring %q", problems, tc.want)
 			}
 		})
+	}
+}
+
+func TestCheckWhitelistRejectsUnknownLines(t *testing.T) {
+	valid, err := os.ReadFile(filepath.Join("..", "..", "testdata", "valid-report.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := strings.Replace(string(valid), "- 原因: passed", "- 原因: passed\n- 觀察: 自由文字", 1)
+	problems := Check(content)
+	if len(problems) == 0 {
+		t.Fatal("report with extra free-text line should fail whitelist")
+	}
+	if !strings.Contains(strings.Join(problems, "\n"), "不在固定清單") {
+		t.Errorf("problems = %v, want fixed-list error", problems)
 	}
 }
 

@@ -22,6 +22,7 @@ import (
 )
 
 type turn struct {
+	RunID         string `json:"run_id"`
 	Check         string `json:"check"`
 	SessionID     string `json:"session_id"`
 	Answer        string `json:"answer"`
@@ -33,6 +34,7 @@ type turn struct {
 
 type pageData struct {
 	HasTurn       bool
+	Stale         bool
 	Turn          turn
 	GeneratedAt   string
 	Host          string
@@ -42,6 +44,8 @@ type pageData struct {
 
 type reportJSON struct {
 	TurnPresent   bool   `json:"turn_present"`
+	Stale         bool   `json:"stale"`
+	RunID         string `json:"run_id"`
 	Check         string `json:"check"`
 	SessionID     string `json:"session_id"`
 	Answer        string `json:"answer"`
@@ -63,6 +67,7 @@ type requestInfo struct {
 
 type diag struct {
 	turnPath string
+	runID    string
 	token    string
 	report   *report.Report
 	now      func() time.Time
@@ -114,8 +119,12 @@ const pageHTML = `<!DOCTYPE html>
   </section>
   {{else}}
   <section class="card">
-    <p class="warn">尚未完成 M0-1</p>
+    <p class="warn">本次 run 尚未完成 M0-1</p>
+    {{if .Stale}}
+    <p>回合結果檔的 run_id 與本次 run 不符；M0-1 完成後重新整理即可顯示。</p>
+    {{else}}
     <p>找不到回合結果檔；M0-1 完成後重新整理即可顯示。</p>
+    {{end}}
   </section>
   {{end}}
   <section class="card">
@@ -131,9 +140,10 @@ const pageHTML = `<!DOCTYPE html>
 </html>
 `
 
-func newDiag(turnPath, token string, out io.Writer) *diag {
+func newDiag(turnPath, runID, token string, out io.Writer) *diag {
 	return &diag{
 		turnPath: turnPath,
+		runID:    runID,
 		token:    token,
 		report:   report.New(out),
 		now:      time.Now,
@@ -161,7 +171,7 @@ func (d *diag) handlePage(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	t, present, err := loadTurn(d.turnPath)
+	t, present, stale, err := loadTurn(d.turnPath, d.runID)
 	if err != nil {
 		log.Printf("diag: %v", err)
 		http.Error(w, "讀取回合結果失敗", http.StatusInternalServerError)
@@ -172,6 +182,7 @@ func (d *diag) handlePage(w http.ResponseWriter, r *http.Request) {
 
 	data := pageData{
 		HasTurn:       present,
+		Stale:         stale,
 		Turn:          t,
 		GeneratedAt:   d.now().Format(time.RFC3339),
 		Host:          info.Host,
@@ -190,7 +201,7 @@ func (d *diag) handleReport(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	t, present, err := loadTurn(d.turnPath)
+	t, present, stale, err := loadTurn(d.turnPath, d.runID)
 	if err != nil {
 		log.Printf("diag: %v", err)
 		http.Error(w, "讀取回合結果失敗", http.StatusInternalServerError)
@@ -199,6 +210,8 @@ func (d *diag) handleReport(w http.ResponseWriter, r *http.Request) {
 	info := requestDetails(r)
 	resp := reportJSON{
 		TurnPresent:   present,
+		Stale:         stale,
+		RunID:         t.RunID,
 		Check:         t.Check,
 		SessionID:     t.SessionID,
 		Answer:        t.Answer,
@@ -223,19 +236,22 @@ func (d *diag) handleHealth(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.WriteString(w, "ok")
 }
 
-func loadTurn(path string) (turn, bool, error) {
+func loadTurn(path, runID string) (turn, bool, bool, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return turn{}, false, nil
+			return turn{}, false, false, nil
 		}
-		return turn{}, false, fmt.Errorf("read turn file: %w", err)
+		return turn{}, false, false, fmt.Errorf("read turn file: %w", err)
 	}
 	var t turn
 	if err := json.Unmarshal(data, &t); err != nil {
-		return turn{}, false, fmt.Errorf("parse turn file: %w", err)
+		return turn{}, false, false, fmt.Errorf("parse turn file: %w", err)
 	}
-	return t, true, nil
+	if runID != "" && t.RunID != runID {
+		return turn{}, false, true, nil
+	}
+	return t, true, false, nil
 }
 
 func requestDetails(r *http.Request) requestInfo {
@@ -320,6 +336,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	fs.SetOutput(stderr)
 	addr := fs.String("addr", "127.0.0.1:7801", "要監聽的 loopback 位址")
 	turnPath := fs.String("turn", "spikes/logs/m0-turn.json", "M0-1 回合結果 JSON 檔")
+	runID := fs.String("run-id", "", "本次 verify-host 的 run ID；回合檔 run_id 不符時視為尚未完成")
 	ttl := fs.Duration("ttl", 15*time.Minute, "診斷頁存活時間，時間到自動關閉")
 	token := fs.String("token", "", "頁面存取 token；未提供時隨機產生 16 bytes hex")
 	if err := fs.Parse(args); err != nil {
@@ -346,7 +363,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	}
 	fmt.Fprintf(stdout, "diag: listening on %s\n", ln.Addr())
 	fmt.Fprintf(stdout, "diag: url=http://%s/?k=%s\n", ln.Addr(), effectiveToken)
-	d := newDiag(*turnPath, effectiveToken, stdout)
+	d := newDiag(*turnPath, *runID, effectiveToken, stdout)
 	srv := &http.Server{Handler: d.handler()}
 	return serve(srv, ln, *ttl)
 }

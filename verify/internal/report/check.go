@@ -10,8 +10,15 @@ import (
 
 var (
 	reHeadingCase  = regexp.MustCompile(`^## (M0-[1-5]) (.+)$`)
-	reBullet       = regexp.MustCompile(`^- ([^:]+): (.*)$`)
-	reCommitLine   = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
+	reMetaCommit   = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
+	reMetaDevice   = regexp.MustCompile(`^[A-Za-z0-9._ (),-]{1,64}$`)
+	reMetaOS       = regexp.MustCompile(`^[A-Za-z0-9._ ()-]{1,80}$`)
+	reMetaProgram  = regexp.MustCompile(`^[A-Za-z0-9._ ()-]{1,160}$`)
+	reMetaTime     = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$`)
+	reStateValue   = regexp.MustCompile(`^(PASS|FAIL|未執行)$`)
+	reReasonValue  = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+	reMeasureValue = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}=-?[0-9]+(?:\.[0-9]+)? [A-Za-z%]{1,8}(?:; [a-z][a-z0-9_]{0,31}=-?[0-9]+(?:\.[0-9]+)? [A-Za-z%]{1,8})*$`)
+
 	reTerminalLine = []*regexp.Regexp{
 		regexp.MustCompile(`^(?:\$|%|>) `),
 		regexp.MustCompile(`^(?:RESULT|MEASURE)(?:\s|\t)`),
@@ -38,14 +45,7 @@ var (
 
 var metadataKeys = []string{"Commit", "裝置", "OS", "程式", "時間 (UTC)"}
 
-var caseFieldKeys = map[string]bool{
-	"步驟":    true,
-	"預期":    true,
-	"狀態":    true,
-	"量測":    true,
-	"觀察":    true,
-	"未執行原因": true,
-}
+var fieldOrder = []string{"步驟", "預期", "狀態", "原因", "量測"}
 
 type parsedSection struct {
 	id     string
@@ -54,7 +54,8 @@ type parsedSection struct {
 	order  []string
 }
 
-// Check 檢查報告是否只含固定欄位清單內的內容。回傳空 slice 表示通過。
+// Check 以白名單驗證報告：每一行都必須符合允許的行樣式，否則失敗。
+// 回傳空 slice 表示通過。
 func Check(content string) []string {
 	content = strings.ReplaceAll(content, "\r\n", "\n")
 	content = strings.ReplaceAll(content, "\r", "\n")
@@ -65,6 +66,10 @@ func Check(content string) []string {
 	}
 
 	lines := strings.Split(content, "\n")
+	if len(lines) == 0 || lines[0] != "# M0 主機驗證報告" {
+		add("第一行必須是「# M0 主機驗證報告」")
+	}
+
 	for i, line := range lines {
 		for _, r := range line {
 			if r == '\t' || (r < 0x20 && r != '\n') || r == 0x7f {
@@ -76,37 +81,28 @@ func Check(content string) []string {
 		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
 			add("第 %d 行包含程式碼區塊標記", i+1)
 		}
-	}
-
-	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "# M0 主機驗證報告" {
-		add("第一行必須是「# M0 主機驗證報告」")
+		if line != trimmed {
+			add("第 %d 行不符合允許的行樣式（不可有前後空白）：%s", i+1, excerpt(line))
+		}
 	}
 
 	meta := make(map[string]string)
+	var metaOrder []string
 	var sections []*parsedSection
 	var current *parsedSection
-	seenTitle := false
+	lastFieldIdx := -1
 
-	for i := 0; i < len(lines); i++ {
+	for i := 1; i < len(lines); i++ {
 		lineNo := i + 1
 		line := lines[i]
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" {
-			continue
-		}
-		if i == 0 {
-			seenTitle = true
-			continue
-		}
-		if !seenTitle {
-			add("第 %d 行出現在報告標題之前", lineNo)
+		if line == "" {
 			continue
 		}
 
-		if strings.HasPrefix(trimmed, "## ") {
-			m := reHeadingCase.FindStringSubmatch(trimmed)
+		if strings.HasPrefix(line, "## ") {
+			m := reHeadingCase.FindStringSubmatch(line)
 			if m == nil {
-				add("第 %d 行的案例標題不在固定清單內：%s", lineNo, excerpt(trimmed))
+				add("第 %d 行的案例標題不在固定清單內：%s", lineNo, excerpt(line))
 				current = nil
 				continue
 			}
@@ -119,7 +115,7 @@ func Check(content string) []string {
 				}
 			}
 			if title != expectedTitle {
-				add("第 %d 行的案例標題不符：%s（應為 %s %s）", lineNo, excerpt(trimmed), id, expectedTitle)
+				add("第 %d 行的案例標題不符：%s（應為 %s %s）", lineNo, excerpt(line), id, expectedTitle)
 			}
 			expectedIndex := len(sections)
 			if expectedIndex >= len(Cases) || Cases[expectedIndex].ID != id {
@@ -132,64 +128,119 @@ func Check(content string) []string {
 			}
 			current = &parsedSection{id: id, line: lineNo, fields: make(map[string]string)}
 			sections = append(sections, current)
+			lastFieldIdx = -1
 			continue
 		}
-		if strings.HasPrefix(trimmed, "#") {
-			add("第 %d 行是不允許的標題：%s", lineNo, excerpt(trimmed))
+
+		if strings.HasPrefix(line, "#") {
+			add("第 %d 行是不允許的標題：%s", lineNo, excerpt(line))
 			continue
 		}
-		if strings.HasPrefix(trimmed, "- ") {
-			m := reBullet.FindStringSubmatch(trimmed)
-			if m == nil {
-				add("第 %d 行的欄位格式不符（應為「- 欄位: 值」）：%s", lineNo, excerpt(trimmed))
-				continue
-			}
-			key := strings.TrimSpace(m[1])
-			value := strings.TrimSpace(m[2])
-			if value == "" {
-				add("第 %d 行的欄位值為空：%s", lineNo, key)
-				continue
-			}
-			if current == nil {
-				if !contains(metadataKeys, key) {
-					add("第 %d 行的欄位不在固定清單內：%s", lineNo, key)
-					continue
-				}
-				if _, dup := meta[key]; dup {
-					add("第 %d 行的欄位重複：%s", lineNo, key)
-					continue
-				}
-				meta[key] = value
-				continue
-			}
-			if !caseFieldKeys[key] {
+
+		if !strings.HasPrefix(line, "- ") {
+			add("第 %d 行不符合允許的行樣式：%s", lineNo, excerpt(line))
+			continue
+		}
+
+		body := strings.TrimPrefix(line, "- ")
+		key, value, ok := strings.Cut(body, ": ")
+		if !ok || key == "" || value == "" {
+			add("第 %d 行不符合允許的行樣式（應為「- 欄位: 值」）：%s", lineNo, excerpt(line))
+			continue
+		}
+
+		if current == nil {
+			idx := indexOf(metadataKeys, key)
+			if idx < 0 {
 				add("第 %d 行的欄位不在固定清單內：%s", lineNo, key)
 				continue
 			}
-			if _, dup := current.fields[key]; dup {
+			if _, dup := meta[key]; dup {
 				add("第 %d 行的欄位重複：%s", lineNo, key)
 				continue
 			}
-			current.fields[key] = value
-			current.order = append(current.order, key)
+			if len(metaOrder) == 0 {
+				if idx != 0 {
+					add("第 %d 行的欄位順序不符：%s", lineNo, key)
+				}
+			} else {
+				prev := indexOf(metadataKeys, metaOrder[len(metaOrder)-1])
+				if idx != prev+1 {
+					add("第 %d 行的欄位順序不符：%s", lineNo, key)
+				}
+			}
+			switch key {
+			case "Commit":
+				if !reMetaCommit.MatchString(value) {
+					add("Commit 欄位格式不合法（需為 7–40 位小寫十六進位）：%s", excerpt(value))
+				}
+			case "裝置":
+				if !reMetaDevice.MatchString(value) {
+					add("裝置 欄位格式不合法（只允許 [A-Za-z0-9._ (),-]）：%s", excerpt(value))
+				}
+			case "OS":
+				if !reMetaOS.MatchString(value) {
+					add("OS 欄位格式不合法（只允許 [A-Za-z0-9._ ()-]）：%s", excerpt(value))
+				}
+			case "程式":
+				if !reMetaProgram.MatchString(value) {
+					add("程式 欄位格式不合法（只允許 [A-Za-z0-9._ ()-]）：%s", excerpt(value))
+				}
+			case "時間 (UTC)":
+				if !reMetaTime.MatchString(value) {
+					add("時間 (UTC) 欄位格式不合法（需為 RFC3339 UTC）：%s", excerpt(value))
+				} else if _, err := time.Parse(time.RFC3339, value); err != nil {
+					add("時間 (UTC) 欄位無法解析：%s", excerpt(value))
+				}
+			}
+			meta[key] = value
+			metaOrder = append(metaOrder, key)
 			continue
 		}
-		add("第 %d 行不在固定欄位清單內：%s", lineNo, excerpt(trimmed))
+
+		idx := indexOf(fieldOrder, key)
+		if idx < 0 {
+			add("第 %d 行的欄位不在固定清單內：%s", lineNo, key)
+			continue
+		}
+		if _, dup := current.fields[key]; dup {
+			add("第 %d 行的欄位重複：%s", lineNo, key)
+			continue
+		}
+		if idx < lastFieldIdx {
+			add("第 %d 行的欄位順序不符：%s", lineNo, key)
+		}
+		lastFieldIdx = idx
+
+		switch key {
+		case "步驟":
+			if value != expectedCaseText(current.id, true) {
+				add("%s 的步驟不符固定文字：%s", current.id, excerpt(value))
+			}
+		case "預期":
+			if value != expectedCaseText(current.id, false) {
+				add("%s 的預期不符固定文字：%s", current.id, excerpt(value))
+			}
+		case "狀態":
+			if !reStateValue.MatchString(value) {
+				add("%s 的狀態值不合法：%s（只允許 PASS、FAIL、未執行）", current.id, excerpt(value))
+			}
+		case "原因":
+			if !reReasonValue.MatchString(value) || !AllReasons[value] {
+				add("%s 的原因代碼不合法：%s", current.id, excerpt(value))
+			}
+		case "量測":
+			if !reMeasureValue.MatchString(value) {
+				add("%s 的量測格式不合法（只允許數值與固定單位）：%s", current.id, excerpt(value))
+			}
+		}
+		current.fields[key] = value
+		current.order = append(current.order, key)
 	}
 
 	for _, key := range metadataKeys {
 		if _, ok := meta[key]; !ok {
 			add("缺少必要欄位：%s", key)
-		}
-	}
-	if commit, ok := meta["Commit"]; ok && !reCommitLine.MatchString(commit) {
-		add("Commit 欄位格式不合法（需為 7–40 位小寫十六進位）：%s", excerpt(commit))
-	}
-	if ts, ok := meta["時間 (UTC)"]; ok {
-		if !reRFC3339UTC.MatchString(ts) {
-			add("時間 (UTC) 欄位格式不合法（需為 RFC3339 UTC）：%s", excerpt(ts))
-		} else if _, err := time.Parse(time.RFC3339, ts); err != nil {
-			add("時間 (UTC) 欄位無法解析：%s", excerpt(ts))
 		}
 	}
 
@@ -207,43 +258,55 @@ func Check(content string) []string {
 	}
 
 	for _, s := range sections {
-		for _, key := range []string{"步驟", "預期", "狀態"} {
+		for _, key := range []string{"步驟", "預期", "狀態", "原因"} {
 			if _, ok := s.fields[key]; !ok {
 				add("%s（第 %d 行）缺少必要欄位：%s", s.id, s.line, key)
 			}
 		}
 		status := s.fields["狀態"]
+		reason := s.fields["原因"]
+		if status == "" || reason == "" {
+			continue
+		}
 		switch status {
-		case StatusPass, StatusFail:
-			if _, ok := s.fields["觀察"]; !ok {
-				add("%s 狀態為 %s 時必須有「觀察」欄位", s.id, status)
+		case StatusPass:
+			if reason != ReasonPassed {
+				add("%s 狀態為 PASS 時原因必須為 passed", s.id)
 			}
-			if _, ok := s.fields["未執行原因"]; ok {
-				add("%s 狀態為 %s 時不可有「未執行原因」欄位", s.id, status)
+		case StatusFail:
+			if !failReasons[reason] {
+				add("%s 狀態為 FAIL 時原因代碼不適用：%s", s.id, excerpt(reason))
 			}
 		case StatusNotRun:
-			if _, ok := s.fields["未執行原因"]; !ok {
-				add("%s 狀態為未執行時必須有「未執行原因」欄位", s.id)
+			if !notRunReasons[reason] {
+				add("%s 狀態為未執行時原因代碼不適用：%s", s.id, excerpt(reason))
 			}
-			if _, ok := s.fields["觀察"]; ok {
-				add("%s 狀態為未執行時不可有「觀察」欄位", s.id)
+			if reason == ReasonPendingCheck && s.id != "M0-5" {
+				add("%s 不可使用 pending_check 原因代碼", s.id)
 			}
-		case "":
-			// 缺少狀態已在上方回報。
-		default:
-			add("%s 的狀態值不合法：%s（只允許 PASS、FAIL、未執行）", s.id, excerpt(status))
 		}
 	}
 
 	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" {
+		if line == "" {
 			continue
 		}
-		checkForbiddenContent(trimmed, i+1, add)
+		checkForbiddenContent(line, i+1, add)
 	}
 
 	return problems
+}
+
+func expectedCaseText(id string, step bool) string {
+	for _, c := range Cases {
+		if c.ID == id {
+			if step {
+				return c.Step
+			}
+			return c.Expected
+		}
+	}
+	return ""
 }
 
 func checkForbiddenContent(line string, lineNo int, add func(string, ...any)) {
@@ -259,7 +322,7 @@ func checkForbiddenContent(line string, lineNo int, add func(string, ...any)) {
 			break
 		}
 	}
-	if !strings.HasPrefix(line, "- Commit:") {
+	if !strings.HasPrefix(line, "- Commit:") && !strings.HasPrefix(line, "- 程式:") {
 		if reHexToken.MatchString(line) {
 			add("第 %d 行包含疑似 token/key 字串：%s", lineNo, excerpt(line))
 		} else if m := reLongToken.FindString(line); m != "" && looksRandomToken(m) {
@@ -268,11 +331,6 @@ func checkForbiddenContent(line string, lineNo int, add func(string, ...any)) {
 	}
 	if looksLikeTerminalOutput(line) {
 		add("第 %d 行看起來像程式碼區塊或終端輸出尾段：%s", lineNo, excerpt(line))
-	}
-	if strings.HasPrefix(line, "- ") {
-		if _, value, ok := strings.Cut(line, ": "); ok && looksLikeTerminalOutput(strings.TrimSpace(value)) {
-			add("第 %d 行看起來像程式碼區塊或終端輸出尾段：%s", lineNo, excerpt(line))
-		}
 	}
 }
 
@@ -301,13 +359,13 @@ func looksLikeTerminalOutput(line string) bool {
 	return false
 }
 
-func contains(items []string, target string) bool {
-	for _, item := range items {
+func indexOf(items []string, target string) int {
+	for i, item := range items {
 		if item == target {
-			return true
+			return i
 		}
 	}
-	return false
+	return -1
 }
 
 func excerpt(s string) string {
