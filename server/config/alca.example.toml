@@ -1,0 +1,9 @@
+# alcad 主機設定的範例。成員不列在這裡，由 identity 透過 alca-helper 佈建。
+listen = "127.0.0.1:7800"
+public_origin = "https://alca.example.ts.net"
+data_dir = "/Users/Shared/AlcaData"
+helper_socket = "/var/run/alca/helper.sock"
+# 安裝時以 `id -u _alca` 查得，填入實際數字。
+service_uid = 501
+max_concurrent_runs = 6
+shutdown_seconds = 30

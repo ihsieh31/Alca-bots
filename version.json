@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "go": "1.27.5",
+  "claude_code": {
+    "version": "2.1.346",
+    "sha256": "65f4f3b6c732e4207d2aec33a56242f7d56174de531c76ac7ac5af402dc62136",
+    "verified_report": "verify/reports/2026-12-16T155957Z-f74fca4.md"
+  }
+}
