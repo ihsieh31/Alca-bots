@@ -95,3 +95,17 @@ func TestEventContractFilePath(t *testing.T) {
 		t.Fatal("事件契約檔名不正確")
 	}
 }
+
+func TestPayloadFromMarshaledEnvelope(t *testing.T) {
+	calls := parseCalls(t, `package orchestrator
+import "github.com/ihsieh31/alca-bots/server/internal/foundation/bus"
+func publish(client *bus.Client) {
+	payload, _ := bus.MarshalPayload(bus.RunEventEvent{RunID: "run_1"})
+	event, _ := bus.NewEvent(bus.RunEvent, []string{"usr_1"}, payload)
+	_ = client.Publish(nil, event)
+}
+`)
+	if len(calls) != 1 || calls[0].Payload != "RunEventEvent" {
+		t.Fatalf("應追到 MarshalPayload 的真正 payload，得到 %+v", calls)
+	}
+}

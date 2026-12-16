@@ -208,7 +208,13 @@ func checkRouteCapabilities(root string, routes []routeContract) []contractFindi
 	var findings []contractFinding
 	for _, route := range routes {
 		entry := fmt.Sprintf("%s %q", route.Method, route.Path)
-		if _, ok := allStrings[route.Path]; !ok {
+		// 契約表以 /api/v1 為基底寫相對路徑；gateway 註冊的是完整路徑。
+		path := strings.SplitN(route.Path, "?", 2)[0]
+		_, registered := allStrings[path]
+		if !registered {
+			_, registered = allStrings["/api/v1"+path]
+		}
+		if !registered {
 			findings = append(findings, contractFinding{Code: "HTTP_ROUTE_MISSING", File: "server/internal/edge/gateway", Message: fmt.Sprintf("契約路由 %s 未在 gateway 註冊", entry)})
 			continue
 		}

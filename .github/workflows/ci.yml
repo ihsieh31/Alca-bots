@@ -9,13 +9,62 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-go@v5
         with:
           go-version-file: spikes/go.mod
           cache: false
-      - name: Run spike tests
-        run: go -C spikes test ./...
-      - name: Run verify tests
-        run: go -C verify test ./...
-      - name: Check verification reports
-        run: go -C verify run ./cmd/reportcheck verify/reports
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: 安裝 Web 相依
+        run: npm --prefix web ci
+      - name: 執行 Go 測試
+        run: make test
+      - name: 檢查報告 schema
+        run: make report-check
+      - name: 檢查架構
+        run: make archcheck
+      - name: 檢查 Web 型別與契約
+        run: |
+          npm --prefix web run typecheck
+          npm --prefix web run protocol:check
+      - name: 建置 Web 並檢查首次載入預算
+        run: |
+          npm --prefix web run build
+          npm --prefix web run budget
+      - name: 安裝 Playwright Chromium
+        run: npm --prefix web exec playwright install --with-deps chromium
+      - name: 執行 Web 行為測試
+        run: bash web/scripts/test-web.sh
+      - name: 檢查 host 案例編譯與依賴
+        run: go -C spikes test -tags host -run '^$' github.com/ihsieh31/alca-bots/server/hosttests
+      - name: 執行 M1 預檢
+        run: bash verify/tests/m1-preflight.sh
+
+  pr-metadata:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: spikes/go.mod
+          cache: false
+      - name: 輸出 PR metadata 給 archcheck
+        env:
+          LABELS_JSON: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          printf '%s' "$LABELS_JSON" > /tmp/alca-labels.json
+          printf '%s' "$PR_BODY" > /tmp/alca-pr-body.md
+      - name: 以 CI 模式檢查 PR metadata
+        run: |
+          go -C spikes run github.com/ihsieh31/alca-bots/server/tools/archcheck \
+            -root .. -stage M1 -checks all -base stage/M0 -mode ci \
+            -labels-file /tmp/alca-labels.json -pr-body-file /tmp/alca-pr-body.md
