@@ -20,5 +20,6 @@
 - `m0-outside-denied.jsonl`：讀取外部檔被拒與最終說明。
 - `m0-cancel.jsonl`：取消回合留下的 session 與用量。
 - `m0-resume-seed.jsonl`、`m0-resume.jsonl`：帶固定 session id 的續接回合。
+- `qa.jsonl`、`tools.jsonl`、`auth-error.jsonl`、`resume.jsonl`：**needs-host**。這四份清理過的合成錄製尚未由真主機提供，T40 不建立、不捏造內容；缺少這些檔只代表真錄製案例未執行，不影響既有 recorded 案例。
 
 核准工具、錯誤碼映射與完整平台事件仍屬未來階段，不用這些錄製偽造。新增或改變事件模式時，必須同時更新對應的 `.jsonl` 與 `expected-events.json`，不得只放檔不比對。

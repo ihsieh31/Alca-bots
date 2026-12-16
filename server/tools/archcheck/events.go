@@ -326,9 +326,8 @@ func collectCalls(file *ast.File, fileSet *token.FileSet) []callSite {
 					break
 				}
 			}
-			if len(call.Args) > 1 {
-				site.Payload = expressionName(call.Args[1])
-			}
+			// Publish 的 payload 需從相同事件型別的 bus.NewEvent 指派追出。
+			site.Payload = payloadFromEvent(file, site.EventType)
 		} else if list, ok := call.Args[0].(*ast.CompositeLit); ok {
 			for _, element := range list.Elts {
 				if event := eventTypeFromExpr(element); event != "" {
@@ -454,6 +453,88 @@ func expressionName(expr ast.Expr) string {
 	return ""
 }
 
+func selectorOnExpr(expr ast.Expr) string {
+	call, ok := expr.(*ast.CallExpr)
+	if !ok {
+		return ""
+	}
+	selector, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return ""
+	}
+	return selector.Sel.Name
+}
+
+func payloadArgumentName(expr ast.Expr) string {
+	if call, ok := expr.(*ast.CallExpr); ok && selectorOnExpr(expr) == "MarshalPayload" && len(call.Args) > 0 {
+		return expressionName(call.Args[0])
+	}
+	return expressionName(expr)
+}
+
+// payloadFromEvent 從同一函式內的 event := bus.NewEvent(..., payload) 追出 payload 的型別。
+func payloadFromEvent(file *ast.File, eventType bus.EventType) string {
+	type payloadAssign struct {
+		variable string
+		kind     string
+		position token.Pos
+	}
+	var payloadAssigns []payloadAssign
+	ast.Inspect(file, func(node ast.Node) bool {
+		statement, ok := node.(*ast.AssignStmt)
+		if !ok || len(statement.Lhs) == 0 || len(statement.Rhs) == 0 {
+			return true
+		}
+		for index, lhs := range statement.Lhs {
+			target, ok := lhs.(*ast.Ident)
+			if !ok || index >= len(statement.Rhs) || target.Name == "_" {
+				continue
+			}
+			if call, ok := statement.Rhs[index].(*ast.CallExpr); ok && selectorOnExpr(call) == "MarshalPayload" && len(call.Args) > 0 {
+				if value := expressionName(call.Args[0]); value != "" {
+					payloadAssigns = append(payloadAssigns, payloadAssign{variable: target.Name, kind: value, position: statement.Pos()})
+				}
+			}
+		}
+		return true
+	})
+	result := ""
+	ast.Inspect(file, func(node ast.Node) bool {
+		statement, ok := node.(*ast.AssignStmt)
+		if !ok || len(statement.Lhs) == 0 || len(statement.Rhs) == 0 {
+			return true
+		}
+		for _, rhs := range statement.Rhs {
+			call, ok := rhs.(*ast.CallExpr)
+			if !ok || selectorOnExpr(call) != "NewEvent" || len(call.Args) < 3 {
+				continue
+			}
+			if eventTypeFromExpr(call.Args[0]) != eventType {
+				continue
+			}
+			if payload, ok := call.Args[2].(*ast.Ident); ok {
+				var best token.Pos
+				for _, assign := range payloadAssigns {
+					if assign.variable == payload.Name && assign.position < call.Pos() && assign.position > best {
+						result = assign.kind
+						best = assign.position
+					}
+				}
+				if best == 0 {
+					continue
+				}
+			} else if value := payloadArgumentName(call.Args[2]); value != "" {
+				result = value
+			}
+		}
+		if result != "" {
+			return false
+		}
+		return true
+	})
+	return result
+}
+
 func eventModule(dir string) string {
 	parts := strings.Split(filepath.ToSlash(dir), "/")
 	for index, part := range parts {
@@ -464,6 +545,13 @@ func eventModule(dir string) string {
 			return parts[index+1]
 		}
 		if part == "foundation" && index+1 < len(parts) {
+			return parts[index+1]
+		}
+		if part == "cmd" && index+1 < len(parts) {
+			// cmd 層的 audit 轉發器是 audit 事件唯一的publish 入口；其他 cmd 事件仍視為未授權。
+			if parts[index+1] == "alcad" {
+				return "audit"
+			}
 			return parts[index+1]
 		}
 	}

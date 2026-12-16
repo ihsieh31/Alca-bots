@@ -37,6 +37,30 @@ func TestContractHTTPCapabilityAndProtocolAgreement(t *testing.T) {
 	}
 }
 
+func TestContractRouteAllowsAPIPrefixAndQueryString(t *testing.T) {
+	root := t.TempDir()
+	gatewayDir := filepath.Join(root, "server/internal/edge/gateway")
+	if err := os.MkdirAll(gatewayDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	source := `package gateway
+func register() {
+	Register("GET", "/api/v1/runs", "room.read", nil)
+	RegisterPublic("GET", "/api/v1/deliveries/{id}", nil)
+}
+`
+	if err := os.WriteFile(filepath.Join(gatewayDir, "routes.go"), []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	routes := []routeContract{
+		{Method: "GET", Path: "/runs?room_id=", Capability: "room.read"},
+		{Method: "GET", Path: "/deliveries/{id}?name="},
+	}
+	if findings := checkRouteCapabilities(root, routes); len(findings) != 0 {
+		t.Fatalf("相對路徑應可用完整 API 路徑註冊，得到 %+v", findings)
+	}
+}
+
 func TestRecordingsRequireMetadata(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "server/internal/domain/engine/adapters/claude/testdata/recorded")
