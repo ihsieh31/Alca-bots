@@ -171,7 +171,7 @@ func Assemble(ctx context.Context, cfg Config, deps Dependencies) (*App, error) 
 		return nil, fmt.Errorf("alcad: 註冊 identity 路由: %w", err)
 	}
 	// 直接注入 *files.Library：CreateRoom 省略版本時以型別斷言呼叫 FreezeWorkspace。
-	if err := gateway.RegisterChat(handler, messagingService, lifecycle); err != nil {
+	if err := gateway.RegisterChat(handler, messagingService, lifecycle, botService); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("alcad: 註冊 chat 路由: %w", err)
 	}

@@ -190,6 +190,55 @@ func (s *Service) Get(ctx context.Context, ownerID, botID string) (protocol.Bot,
 	return record, nil
 }
 
+// Names 一次回傳指定擁有者的一批 bot 顯示名稱；跨擁有者一律略過。
+// 回傳 map 只包含找到的 bot，缺失的 ID 由呼叫端自行決定如何呈現。
+func (s *Service) Names(ctx context.Context, ownerID string, botIDs []string) (map[string]string, error) {
+	result := make(map[string]string, len(botIDs))
+	if ownerID == "" || len(botIDs) == 0 {
+		return result, nil
+	}
+	seen := make(map[string]struct{}, len(botIDs))
+	ids := make([]string, 0, len(botIDs))
+	for _, botID := range botIDs {
+		if botID == "" {
+			continue
+		}
+		if _, exists := seen[botID]; exists {
+			continue
+		}
+		seen[botID] = struct{}{}
+		ids = append(ids, botID)
+	}
+	if len(ids) == 0 {
+		return result, nil
+	}
+	placeholders := make([]string, len(ids))
+	args := make([]any, 0, len(ids)+1)
+	args = append(args, ownerID)
+	for index, botID := range ids {
+		placeholders[index] = "?"
+		args = append(args, botID)
+	}
+	query := `SELECT id, name FROM bots_bots WHERE owner_id = ? AND id IN (` +
+		strings.Join(placeholders, ",") + `)`
+	rows, err := s.db.Read(ctx).QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("bots: 批次查詢名稱: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var botID, name string
+		if err := rows.Scan(&botID, &name); err != nil {
+			return nil, fmt.Errorf("bots: 讀取批次名稱: %w", err)
+		}
+		result[botID] = name
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("bots: 讀取批次名稱: %w", err)
+	}
+	return result, nil
+}
+
 // ReadPersona 只讀取指定擁有者 bot 的 persona.md。
 func (s *Service) ReadPersona(ctx context.Context, ownerID, botID string) (string, error) {
 	if _, err := s.Get(ctx, ownerID, botID); err != nil {

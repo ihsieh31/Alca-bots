@@ -29,7 +29,10 @@ Since(ctx, roomID, after Seq, limit int) ([]Message, error)          // 給 cont
 Search(ctx, by Principal, query string, scope SearchScope) ([]Hit, error)
 MarkRead(ctx, by Principal, roomID, seq) error
 ListRooms(ctx, by Principal) ([]RoomSummary, error)                  // 含未讀數
+LastMessages(ctx, ownerID string, roomIDs []string) (map[string]RoomLastMessage, error) // 房間投影批次查詢
 ```
+
+`LastMessages` 只接受已授權房間的 ID，並以擁有者條件一次查出各房間最大 `seq` 的訊息；回傳的 `RoomLastMessage.Preview` 是純文字、換行轉空白、最多 140 個 rune。已讀標記（read marks）與未讀數是未來項目：M1 尚未建立 read_marks 表，前端 Continue 用裝置本地狀態，不對外宣稱服务器已讀同步。
 
 ## M1 的讀寫契約
 

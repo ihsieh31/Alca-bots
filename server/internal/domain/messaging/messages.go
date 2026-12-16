@@ -15,6 +15,23 @@ import (
 
 const selectMessageColumns = `id, owner_user_id, room_id, seq, client_id, author_kind, author_id, kind, body_json, mentions_json, run_id, workspace_version, request_hash, created_at`
 
+// messagePreview 把訊息轉成單行純文字摘要，最多 140 個 rune。
+func messagePreview(text string) string {
+	cleaned := strings.Map(func(r rune) rune {
+		switch r {
+		case '\n', '\r', '\t':
+			return ' '
+		default:
+			return r
+		}
+	}, strings.TrimSpace(text))
+	runes := []rune(cleaned)
+	if len(runes) > 140 {
+		return string(runes[:140])
+	}
+	return cleaned
+}
+
 type messageBody struct {
 	Text string `json:"text"`
 }

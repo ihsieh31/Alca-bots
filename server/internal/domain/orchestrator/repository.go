@@ -295,6 +295,51 @@ func (r *Repository) ListRuns(ctx context.Context, ownerID, roomID string) ([]pr
 		ownerID, roomID)
 }
 
+// ActiveRuns 一次查詢回傳指定房間的活動 run；沒有活動 run 的房間不出現在結果中。
+// roomIDs 只來自呼叫者已授權的房間，並以擁有者條件限制。
+func (r *Repository) ActiveRuns(ctx context.Context, ownerID string, roomIDs []string) (map[string]protocol.RoomActiveRun, error) {
+	result := map[string]protocol.RoomActiveRun{}
+	if strings.TrimSpace(ownerID) == "" || len(roomIDs) == 0 {
+		return result, nil
+	}
+	args := make([]any, 0, len(roomIDs)+1)
+	args = append(args, ownerID)
+	placeholders := make([]string, 0, len(roomIDs))
+	for _, roomID := range roomIDs {
+		if strings.TrimSpace(roomID) == "" {
+			continue
+		}
+		placeholders = append(placeholders, "?")
+		args = append(args, roomID)
+	}
+	if len(placeholders) == 0 {
+		return result, nil
+	}
+	query := `SELECT room_id, id, state FROM orchestrator_runs
+		WHERE owner_user_id = ? AND room_id IN (` + strings.Join(placeholders, ",") + `)
+		  AND state IN ('queued','starting','running','waiting_approval','parked')
+		ORDER BY queued_at ASC, trigger_seq ASC, id ASC`
+	rows, err := r.db.Read(ctx).QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("orchestrator: 批次查詢活動 run: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var roomID, runID, state string
+		if err := rows.Scan(&roomID, &runID, &state); err != nil {
+			return nil, fmt.Errorf("orchestrator: 讀取活動 run: %w", err)
+		}
+		if _, exists := result[roomID]; exists {
+			continue
+		}
+		result[roomID] = protocol.RoomActiveRun{ID: runID, Status: protocol.RunState(state)}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("orchestrator: 讀取活動 run: %w", err)
+	}
+	return result, nil
+}
+
 type storedSnapshot struct {
 	snapshot protocol.Snapshot
 	sha256   string

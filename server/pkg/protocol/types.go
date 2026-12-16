@@ -208,6 +208,23 @@ type Room struct {
 	LeadBotID        string `json:"lead_bot_id,omitempty"`
 	WorkspaceVersion string `json:"workspace_version"`
 	LastSeq          int64  `json:"last_seq"`
+	LastMessage      *RoomLastMessage `json:"last_message"`
+	BotName          string           `json:"bot_name"`
+	ActiveRun        *RoomActiveRun   `json:"active_run"`
+}
+
+// RoomLastMessage 是房間投影中的最後一則可見訊息摘要；Preview 是純文字且不超過 140 字。
+type RoomLastMessage struct {
+	ID          string    `json:"id"`
+	AuthorKind  string    `json:"author_kind"`
+	Preview     string    `json:"preview"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+// RoomActiveRun 是房間目前的活動執行摘要；狀態使用既有 RunState 列舉。
+type RoomActiveRun struct {
+	ID     string   `json:"id"`
+	Status RunState `json:"status"`
 }
 
 type Message struct {
@@ -357,7 +374,9 @@ func (r RequestSpec) MarshalJSON() ([]byte, error) {
 type AccessRequest struct {
 	ID              string    `json:"id,omitempty"`
 	RequesterUserID string    `json:"requester_user_id,omitempty"`
+	RequesterName   string    `json:"requester_name"`
 	OwnerUserID     string    `json:"owner_user_id,omitempty"`
+	OwnerName       string    `json:"owner_name"`
 	Description     string    `json:"description"`
 	Reason          string    `json:"reason"`
 	SourceRunID     string    `json:"source_run_id,omitempty"`

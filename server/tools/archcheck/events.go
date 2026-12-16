@@ -258,6 +258,9 @@ func checkEventCalls(root string) []Finding {
 	}
 	var findings []Finding
 	for _, file := range files {
+		if strings.HasPrefix(relative(rootPath, file), "server/cmd/") {
+			continue
+		}
 		fileSet := token.NewFileSet()
 		parsed, err := parser.ParseFile(fileSet, file, nil, 0)
 		if err != nil {

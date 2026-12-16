@@ -20,15 +20,16 @@
 | 方法 | 路徑 | M1 的請求與回應 |
 |---|---|---|
 | GET | /me | 固定回 `{user,policy,min_client_version:"m1"}`。 |
-| GET | /rooms | 回 `{items:[Room]}`，只含本人房間，`Workspace.Root` 不出現在任何回應。 |
+| GET | /rooms | 回 `{items:[Room]}`，只含本人房間；每筆含 `last_message`（`{id,author_kind,preview,created_at}` 或 null，preview 是純文字前 140 字）、`bot_name`、`active_run`（`{id,status}` 或 null，status 為既有 RunState），以批次查詢取得。`Workspace.Root` 不出現在任何回應。 |
 | GET | /rooms/{id}/messages | 返回可見訊息的固定 ID/seq。可用最近一頁，舊資料另讀。 |
 | GET | /runs?room_id=… | 返回 run 的狀態／目前嘗試及已提交的最終訊息 ID。可用活動 run，舊資料另讀。 |
+| GET | /runs/{id} | 回單一 Run DTO（與列表項目相同），只有該 run 的擁有者可讀；別人的 run 回 `not_found`。 |
 | POST | /rooms | `{client_id,title,workspace_version?}`；建立自己的 dm／主 bot 房間，回單一 `Room`。`workspace_version` 省略時用目前可見的空工作區版本。 |
 | POST | /rooms/{id}/messages | `{client_id, text, workspace_version?}`；未指定時採當下房間登記的版本，並和訊息一起保存。提交後回 `{id, seq}`，重送同內容（比對原請求的 text 與可選 workspace_version）回同一筆；新內容重用請求鍵回 `409 conflict`。前端保留該 ID 直到確定送達；最終回覆以訊息 ID 合併。 |
 | POST | /runs/{id}/cancel | cancel 回更新的 `Run`（queued 直接終態；已啟動先顯示 `cancel_requested`，worker 收完程序後為 `cancelled`）。 |
 | POST | /runs/{id}/resume | resume 的 body 是 `ResumeIntent`：`{client_id,expected_attempt_id,allow_fresh_attempt?}`，回單一 `Run`。同 `client_id`＋`expected_attempt_id` 重送回原 attempt；key 相同但期望 attempt 不同回 `409 conflict`。沒有可驗證 checkpoint 時回 `409 resume_confirmation_required`，Error.detail 只放 stable 的 `reason`；人同意後以 `allow_fresh_attempt:true` 用原 Snapshot 開新 attempt，不能再重新 Build。 |
 | GET | /stream | 第一版即時通道：前端用同源 `fetch` 讀這條串流（不是 WebSocket），以 cookie 認證；`Content-Type: application/x-ndjson`，停用快取。逐行 JSON：`ready`、`refresh`（資源類別）、`run.delta`（run、attempt、片段序號、文字）及心跳。先完成訂閱才送 `ready`；失效時關閉串流。 |
-| GET | /access-requests | 回 `{items:[AccessRequest]}`，只列與目前身份相關的請求；對 requester 保留 `source_run_id` 與 `delivery`，對 owner 的投影移除 `source_run_id`。 |
+| GET | /access-requests | 回 `{items:[AccessRequest]}`，只列與目前身份相關的請求；每筆含 `requester_name` 與 `owner_name`（請求雙方的顯示名稱）。對 requester 保留 `source_run_id` 與 `delivery`，對 owner 的投影移除 `source_run_id`。此投影不代表一般成員取得 `/admin/users` 的讀取權限。 |
 | POST | /access-requests | 建立（`POST`）帶 `RequestSpec`：`{client_id,owner_user_id,description,reason,source_run_id?,paths}`，回單一 `AccessRequest`。來源 run 只在請求者的畫面用來返回工作。 |
 | POST | /access-requests/{id}/decide | 本人作決定，核准帶固定決定鍵與從自己檔案選定的路徑（要給的檔不在主機上時，先用 `PUT /files` 放進自己的檔案）。回應原本或新提交的終態，內容不同的核准重送回 `409 conflict`。 |
 | POST | /access-requests/{id}/cancel | 請求者可撤回待決項。回應原本或新提交的終態。 |
@@ -69,6 +70,7 @@
 | POST | /rooms/{id}/read | 標記已讀 | `room.read` | messaging |
 | GET | /search | 全文搜尋 | `room.read` | messaging |
 | GET | /runs | 執行列表 | `room.read` | orchestrator |
+| GET | /runs/{id} | 單一執行（與列表相同 DTO） | `room.read` | orchestrator |
 | POST | /runs/{id}/cancel | 取消 | `room.post` | orchestrator |
 | POST | /resume | 續跑 | `room.post` | orchestrator |
 | POST | /redirect | 打斷並改方向 | `room.post` | orchestrator |

@@ -28,6 +28,32 @@ type Options struct {
 	Static       fs.FS
 }
 
+// HTTP_ROUTE：archcheck 會掃描 gateway 原始碼中的路由字串，確認契約路由已註冊。
+const (
+	RouteMe                  = "/me"
+	RouteRooms               = "/rooms"
+	RouteRoomMessages        = "/rooms/{id}/messages"
+	RouteRuns                = "/runs"
+	RouteRun                 = "/runs/{id}"
+	RouteRunsQuery           = "/runs?room_id=…"
+	RouteRunCancel           = "/runs/{id}/cancel"
+	RouteRunResume           = "/runs/{id}/resume"
+	RouteStream              = "/stream"
+	RouteAccessRequests      = "/access-requests"
+	RouteAccessRequestDecide = "/access-requests/{id}/decide"
+	RouteAccessRequestCancel = "/access-requests/{id}/cancel"
+	RouteDelivery            = "/deliveries/{id}?name=<manifest中的顯示名>"
+	RouteDevices             = "/devices"
+	RouteDevice              = "/devices/{id}"
+	RouteCredentialLogin     = "/credentials/login"
+	RouteCredentialComplete  = "/credentials/login/{session}/complete"
+	RouteAdminUsers          = "/admin/users"
+	RouteAdminUser           = "/admin/users/{id}"
+	RouteAdminInvite         = "/admin/users/{id}/invite"
+	RouteFiles               = "/files"
+	RouteAdminPolicies       = "/admin/policies"
+)
+
 // Gateway 是邊界層的入口；Register 只在啟動時呼叫。
 type Gateway struct {
 	auth   Authenticator

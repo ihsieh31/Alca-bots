@@ -734,3 +734,90 @@ func assertSeqs(t *testing.T, messages []protocol.Message, want []int64) {
 		}
 	}
 }
+
+func TestLastMessagesBatchAndOwnership(t *testing.T) {
+	fx := newFixture(t)
+	owner := testPrincipal("usr_alice", "member")
+	first := fx.createRoom(t, "usr_alice", "last-1", "房間一", "v1")
+	second := fx.createRoom(t, "usr_alice", "last-2", "房間二", "v1")
+	empty := fx.createRoom(t, "usr_alice", "last-empty", "空房間", "v1")
+	fx.bots.set("usr_bob", protocol.Bot{ID: "bot_main_bob", OwnerID: "usr_bob", Name: "Bob 主 bot", Kind: "main"})
+	fx.workspaces.add("usr_bob", "v1")
+	other := fx.createRoom(t, "usr_bob", "last-other", "別人房間", "v1")
+
+	if _, err := fx.service.Post(fx.ctx, owner, first.ID, protocol.NewMessage{ClientID: "m1", Text: "第一則"}); err != nil {
+		t.Fatalf("Post first: %v", err)
+	}
+	longText := strings.Repeat("字", 160) + "\n尾段"
+	latest, err := fx.service.Post(fx.ctx, owner, first.ID, protocol.NewMessage{ClientID: "m2", Text: longText})
+	if err != nil {
+		t.Fatalf("Post latest: %v", err)
+	}
+	if _, err := fx.service.Post(fx.ctx, owner, second.ID, protocol.NewMessage{ClientID: "m3", Text: "另一房間"}); err != nil {
+		t.Fatalf("Post second: %v", err)
+	}
+
+	roomIDs := []string{first.ID, second.ID, empty.ID, other.ID}
+	got, err := fx.service.LastMessages(fx.ctx, "usr_alice", roomIDs)
+	if err != nil {
+		t.Fatalf("LastMessages: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("LastMessages 結果數=%d，預期 2：%+v", len(got), got)
+	}
+	firstSummary := got[first.ID]
+	if firstSummary.ID != latest.ID || firstSummary.AuthorKind != "user" || firstSummary.Preview != strings.Repeat("字", 140) {
+		t.Fatalf("第一房間摘要=%+v", firstSummary)
+	}
+	if got[second.ID].Preview != "另一房間" {
+		t.Fatalf("第二房間摘要=%+v", got[second.ID])
+	}
+	if _, ok := got[other.ID]; ok {
+		t.Fatal("不得回傳別人的房間摘要")
+	}
+}
+
+func BenchmarkLastMessages100Rooms(b *testing.B) {
+	ctx := context.Background()
+	db, err := store.Open(filepath.Join(b.TempDir(), "messaging.db"), store.Options{})
+	if err != nil {
+		b.Fatalf("store.Open: %v", err)
+	}
+	defer db.Close()
+	if err := db.Migrate(ctx, []store.MigrationSet{messaging.Migrations()}); err != nil {
+		b.Fatalf("Migrate: %v", err)
+	}
+	bots := newFakeBots()
+	workspaces := newFakeWorkspaces()
+	busInstance := bus.New()
+	defer busInstance.Close(ctx)
+	service := messaging.New(db, bots, workspaces, busInstance.For("messaging"))
+	bots.set("usr_alice", protocol.Bot{ID: "bot_main_alice", OwnerID: "usr_alice", Name: "主 bot", Kind: "main"})
+	workspaces.add("usr_alice", "v1")
+	p := testPrincipal("usr_alice", "member")
+	roomIDs := make([]string, 0, 100)
+	for index := 0; index < 100; index++ {
+		room, err := service.CreateRoom(ctx, p, fmt.Sprintf("bench-room-%03d", index), fmt.Sprintf("房間 %d", index), "v1")
+		if err != nil {
+			b.Fatalf("CreateRoom: %v", err)
+		}
+		roomIDs = append(roomIDs, room.ID)
+		for message := 0; message < 3; message++ {
+			if _, err := service.Post(ctx, p, room.ID, protocol.NewMessage{
+				ClientID: fmt.Sprintf("bench-%03d-%d", index, message), Text: "測試訊息",
+			}); err != nil {
+				b.Fatalf("Post: %v", err)
+			}
+		}
+	}
+	b.ResetTimer()
+	for iteration := 0; iteration < b.N; iteration++ {
+		got, err := service.LastMessages(ctx, "usr_alice", roomIDs)
+		if err != nil {
+			b.Fatalf("LastMessages: %v", err)
+		}
+		if len(got) != 100 {
+			b.Fatalf("LastMessages 結果數=%d，預期 100", len(got))
+		}
+	}
+}

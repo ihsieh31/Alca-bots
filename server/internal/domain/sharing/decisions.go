@@ -40,25 +40,27 @@ func NewDecisions(db *store.DB, requests *Requests, delivery DeliveryFiles, even
 }
 
 type decisionRow struct {
-	requestID    string
-	requesterID  string
-	ownerID      string
-	state        string
-	decidedAt    string
-	deliveryID   string
-	expiresAt    string
-	requestHash  string
-	decisionKey  string
-	decisionHash string
-	description  string
-	reason       string
-	sourceRunID  string
-	pathsJSON    string
-	createdAt    string
-	filesJSON    string
-	publishedAt  sql.NullString
-	fromUserID   string
-	toUserID     string
+	requestID     string
+	requesterID   string
+	requesterName string
+	ownerID       string
+	ownerName     string
+	state         string
+	decidedAt     string
+	deliveryID    string
+	expiresAt     string
+	requestHash   string
+	decisionKey   string
+	decisionHash  string
+	description   string
+	reason        string
+	sourceRunID   string
+	pathsJSON     string
+	createdAt     string
+	filesJSON     string
+	publishedAt   sql.NullString
+	fromUserID    string
+	toUserID      string
 }
 
 const decisionSelect = `SELECT id, requester_user_id, owner_user_id, state,
@@ -94,7 +96,9 @@ func (row decisionRow) public() protocol.AccessRequest {
 	return protocol.AccessRequest{
 		ID:              row.requestID,
 		RequesterUserID: row.requesterID,
+		RequesterName:   row.requesterName,
 		OwnerUserID:     row.ownerID,
+		OwnerName:       row.ownerName,
 		Description:     row.description,
 		Reason:          row.reason,
 		SourceRunID:     row.sourceRunID,
@@ -126,9 +130,6 @@ func (d *Decisions) deliveryManifest(ctx context.Context, deliveryID string) ([]
 }
 
 func (d *Decisions) attachDecisionDelivery(ctx context.Context, request *protocol.AccessRequest) error {
-	if request.DeliveryID == "" {
-		return nil
-	}
 	items, err := d.requests.attachDeliveries(ctx, []protocol.AccessRequest{*request})
 	if err != nil {
 		return err
@@ -363,7 +364,11 @@ func (d *Decisions) DecideRequest(ctx context.Context, owner protocol.Principal,
 	if err := d.publishResolved(ctx, requestID, result.State, result.DeliveryID); err != nil {
 		return protocol.AccessRequest{}, err
 	}
-	return result, nil
+	items, err := d.requests.attachDeliveries(ctx, []protocol.AccessRequest{result})
+	if err != nil {
+		return protocol.AccessRequest{}, err
+	}
+	return items[0], nil
 }
 
 func (d *Decisions) publishResolved(ctx context.Context, requestID, state, deliveryID string) error {

@@ -3,6 +3,7 @@ package messaging
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -205,6 +206,67 @@ func (s *Service) GetRoom(ctx context.Context, p protocol.Principal, roomID stri
 		return protocol.Room{}, fmt.Errorf("messaging: 查詢房間: %w", err)
 	}
 	return room, nil
+}
+
+// LastMessages 一次查詢回傳指定房間最後一則訊息摘要；沒有訊息的房間不出現在結果中。
+// roomIDs 只來自呼叫者已授權的房間，且以擁有者條件再度限制，不能跨擁有者讀取。
+func (s *Service) LastMessages(ctx context.Context, ownerID string, roomIDs []string) (map[string]protocol.RoomLastMessage, error) {
+	result := map[string]protocol.RoomLastMessage{}
+	if strings.TrimSpace(ownerID) == "" || len(roomIDs) == 0 {
+		return result, nil
+	}
+	args := make([]any, 0, len(roomIDs)+1)
+	args = append(args, ownerID)
+	placeholders := make([]string, 0, len(roomIDs))
+	for _, roomID := range roomIDs {
+		if strings.TrimSpace(roomID) == "" {
+			continue
+		}
+		placeholders = append(placeholders, "?")
+		args = append(args, roomID)
+	}
+	if len(placeholders) == 0 {
+		return result, nil
+	}
+	query := `SELECT m.room_id, m.id, m.author_kind, m.body_json, m.created_at
+		FROM messaging_messages m
+		JOIN (
+			SELECT room_id, MAX(seq) AS last_seq
+			FROM messaging_messages
+			WHERE owner_user_id = ? AND room_id IN (` + strings.Join(placeholders, ",") + `)
+			GROUP BY room_id
+		) latest ON latest.room_id = m.room_id AND latest.last_seq = m.seq
+		WHERE m.owner_user_id = ?`
+	args = append(args, ownerID)
+	rows, err := s.db.Read(ctx).QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("messaging: 批次查詢最後訊息: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var roomID, messageID, authorKind, bodyJSON, createdAt string
+		if err := rows.Scan(&roomID, &messageID, &authorKind, &bodyJSON, &createdAt); err != nil {
+			return nil, fmt.Errorf("messaging: 讀取最後訊息: %w", err)
+		}
+		var body messageBody
+		if err := json.Unmarshal([]byte(bodyJSON), &body); err != nil {
+			return nil, fmt.Errorf("messaging: 解析最後訊息 %s: %w", messageID, err)
+		}
+		parsed, err := time.Parse(time.RFC3339, createdAt)
+		if err != nil {
+			return nil, fmt.Errorf("messaging: 解析最後訊息時間 %s: %w", messageID, err)
+		}
+		result[roomID] = protocol.RoomLastMessage{
+			ID:         messageID,
+			AuthorKind: authorKind,
+			Preview:    messagePreview(body.Text),
+			CreatedAt:  parsed.UTC(),
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("messaging: 讀取最後訊息: %w", err)
+	}
+	return result, nil
 }
 
 func (s *Service) resolveRoomWorkspaceVersion(ctx context.Context, p protocol.Principal, workspaceVersion string) (string, error) {

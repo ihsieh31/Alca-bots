@@ -111,6 +111,28 @@ func (l *Lifecycle) ListRuns(ctx context.Context, p protocol.Principal, roomID s
 	return l.repo.ListRuns(ctx, p.UserID, roomID)
 }
 
+// GetRun 回傳 principal 擁有的單一 run 投影；別人的 run 回 not_found。
+func (l *Lifecycle) GetRun(ctx context.Context, p protocol.Principal, runID string) (protocol.Run, error) {
+	if err := l.ready(); err != nil {
+		return protocol.Run{}, err
+	}
+	if p.UserID == "" || runID == "" {
+		return protocol.Run{}, ErrNotFound
+	}
+	return l.repo.Get(ctx, p.UserID, runID)
+}
+
+// ActiveRuns 一次查詢回傳 principal 已授權房間的活動 run 摘要。
+func (l *Lifecycle) ActiveRuns(ctx context.Context, p protocol.Principal, roomIDs []string) (map[string]protocol.RoomActiveRun, error) {
+	if err := l.ready(); err != nil {
+		return nil, err
+	}
+	if p.UserID == "" {
+		return map[string]protocol.RoomActiveRun{}, nil
+	}
+	return l.repo.ActiveRuns(ctx, p.UserID, roomIDs)
+}
+
 // Cancel 在 same-run 鎖下與最終回覆競爭；queued 直接終態，已啟動的程序收完才標 cancelled。
 func (l *Lifecycle) Cancel(ctx context.Context, p protocol.Principal, runID string) (protocol.Run, error) {
 	if err := l.ready(); err != nil {

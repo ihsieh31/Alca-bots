@@ -543,3 +543,14 @@ func TestRecoverCompletedRunSkipsWorker(t *testing.T) {
 		t.Fatalf("已完成 run 不應呼叫 EnsureStopped：%d", f.engine.stopCalls.Load())
 	}
 }
+
+func TestGetRunCrossOwnerNotFound(t *testing.T) {
+	fixture := newLifecycleFixture(t)
+	run := fixture.queuedRun(t)
+	got, err := fixture.life.GetRun(fixture.ctx, protocol.Principal{UserID: ownerA}, run.ID)
+	if err != nil || got.ID != run.ID {
+		t.Fatalf("GetRun(本人)=%+v, err=%v", got, err)
+	}
+	_, err = fixture.life.GetRun(fixture.ctx, protocol.Principal{UserID: ownerB}, run.ID)
+	requireProtocolError(t, err, "not_found")
+}

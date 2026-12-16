@@ -120,6 +120,23 @@ export interface Room {
   lead_bot_id?: string;
   workspace_version: string;
   last_seq: number;
+  last_message: RoomLastMessage | null;
+  bot_name: string;
+  active_run: RoomActiveRun | null;
+}
+
+/** RoomLastMessage 是房間投影中的最後一則可見訊息摘要；Preview 是純文字且不超過 140 字。 */
+export interface RoomLastMessage {
+  id: string;
+  author_kind: string;
+  preview: string;
+  created_at: string;
+}
+
+/** RoomActiveRun 是房間目前的活動執行摘要；狀態使用既有 RunState 列舉。 */
+export interface RoomActiveRun {
+  id: string;
+  status: RunState;
 }
 
 export interface Message {
@@ -232,7 +249,9 @@ export interface RequestSpec {
 export interface AccessRequest {
   id?: string;
   requester_user_id?: string;
+  requester_name: string;
   owner_user_id?: string;
+  owner_name: string;
   description: string;
   reason: string;
   source_run_id?: string;

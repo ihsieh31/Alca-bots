@@ -147,7 +147,11 @@ func (r *Requests) RequestFiles(ctx context.Context, asker protocol.Principal, s
 			return protocol.AccessRequest{}, err
 		}
 	}
-	return created, nil
+	items, err := r.attachDeliveries(ctx, []protocol.AccessRequest{created})
+	if err != nil {
+		return protocol.AccessRequest{}, err
+	}
+	return items[0], nil
 }
 
 // ListRequests 回傳 requester 或 owner 相關的請求投影，不跨人揭露來源 run。
@@ -272,7 +276,11 @@ func (r *Requests) CancelRequest(ctx context.Context, p protocol.Principal, id s
 			return protocol.AccessRequest{}, err
 		}
 	}
-	return result, nil
+	items, err := r.attachDeliveries(ctx, []protocol.AccessRequest{result})
+	if err != nil {
+		return protocol.AccessRequest{}, err
+	}
+	return items[0], nil
 }
 
 // Receipts 回傳不可變收據，audit 以 ID 去重。
@@ -321,7 +329,9 @@ const requestSelect = `SELECT id, requester_user_id, owner_user_id, description,
 type requestRow struct {
 	id              string
 	requesterUserID string
+	requesterName   string
 	ownerUserID     string
+	ownerName       string
 	description     string
 	reason          string
 	sourceRunID     string
@@ -347,7 +357,9 @@ func (row requestRow) public() protocol.AccessRequest {
 	return protocol.AccessRequest{
 		ID:              row.id,
 		RequesterUserID: row.requesterUserID,
+		RequesterName:   row.requesterName,
 		OwnerUserID:     row.ownerUserID,
+		OwnerName:       row.ownerName,
 		Description:     row.description,
 		Reason:          row.reason,
 		SourceRunID:     row.sourceRunID,
@@ -385,6 +397,23 @@ func scanRequest(row rowScanner) (requestRow, error) {
 }
 
 func (r *Requests) attachDeliveries(ctx context.Context, requests []protocol.AccessRequest) ([]protocol.AccessRequest, error) {
+	names := map[string]string{}
+	fillName := func(field *string, userID string) {
+		if *field != "" || userID == "" {
+			return
+		}
+		if _, seen := names[userID]; !seen {
+			names[userID] = ""
+			if user, err := r.users.GetUser(ctx, userID); err == nil {
+				names[userID] = user.DisplayName
+			}
+		}
+		*field = names[userID]
+	}
+	for index := range requests {
+		fillName(&requests[index].RequesterName, requests[index].RequesterUserID)
+		fillName(&requests[index].OwnerName, requests[index].OwnerUserID)
+	}
 	for index := range requests {
 		if requests[index].DeliveryID == "" {
 			continue
