@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -40,6 +41,22 @@ type Credentials interface {
 // Policies 提供成員目前生效的政策。
 type Policies interface {
 	Effective(ctx context.Context, userID string) (protocol.Policy, error)
+}
+
+// WorkerIdentities 提供成員的 worker 身分（含家目錄）。
+// 由使用方在組裝時注入，engine 不自行拼接家目錄或 socket 路徑。
+type WorkerIdentities interface {
+	WorkerIdentity(ctx context.Context, userID string) (host.WorkerIdentity, error)
+}
+
+// Options 調整 engine 的監管行為；零值使用正式預設。
+type Options struct {
+	// StallAfter 是沒有事件多久後視為卡住；零值使用 5 分鐘。
+	StallAfter time.Duration
+	// StopGrace 是要求停止程序後等待回收的期限；零值使用 30 秒。
+	StopGrace time.Duration
+	// Now 是時鐘來源；nil 使用 time.Now。
+	Now func() time.Time
 }
 
 // EnginePlan 是 Plan 選定的引擎、模型、憑證與來源。
@@ -78,21 +95,40 @@ type Run interface {
 
 // Service 是 engine 模組的用例入口。
 type Service struct {
-	db      *store.DB
-	creds   Credentials
-	policy  Policies
-	workers host.Workers
-
-	// StallAfter 與 StopGrace 供測試縮短監管等待；零值使用正式預設（5 分鐘、30 秒）。
-	StallAfter time.Duration
-	StopGrace  time.Duration
-	// Now 供測試注入時鐘；nil 使用 time.Now。
-	Now func() time.Time
+	db         *store.DB
+	creds      Credentials
+	policy     Policies
+	workers    host.Workers
+	identities WorkerIdentities
+	stallAfter time.Duration
+	stopGrace  time.Duration
+	now        func() time.Time
 }
 
 // New 建立 engine 服務。
-func New(db *store.DB, creds Credentials, policy Policies, workers host.Workers) *Service {
-	return &Service{db: db, creds: creds, policy: policy, workers: workers}
+func New(db *store.DB, creds Credentials, policy Policies, workers host.Workers, identities WorkerIdentities, opts Options) *Service {
+	stallAfter := opts.StallAfter
+	if stallAfter <= 0 {
+		stallAfter = defaultStallAfter
+	}
+	stopGrace := opts.StopGrace
+	if stopGrace <= 0 {
+		stopGrace = defaultStopGrace
+	}
+	now := opts.Now
+	if now == nil {
+		now = time.Now
+	}
+	return &Service{
+		db:         db,
+		creds:      creds,
+		policy:     policy,
+		workers:    workers,
+		identities: identities,
+		stallAfter: stallAfter,
+		stopGrace:  stopGrace,
+		now:        now,
+	}
 }
 
 // Migrations 回傳 engine 模組自己的 migration set。
@@ -170,7 +206,7 @@ func (s *Service) Start(ctx context.Context, spec RunSpec) (Run, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if s == nil || s.db == nil || s.creds == nil || s.policy == nil || s.workers == nil {
+	if s == nil || s.db == nil || s.creds == nil || s.policy == nil || s.workers == nil || s.identities == nil {
 		return nil, errors.New("engine: 服務未完整初始化")
 	}
 	if spec.Owner.ID == "" || spec.Owner.UnixUser == "" || spec.Owner.UnixUID == 0 {
@@ -185,6 +221,10 @@ func (s *Service) Start(ctx context.Context, spec RunSpec) (Run, error) {
 	}
 	if spec.RunID == "" || spec.AttemptID == "" {
 		return nil, &protocol.Error{Code: "invalid_request", MessageKey: "errors.invalid_attempt_reference"}
+	}
+	identity, err := s.resolveWorkerIdentity(ctx, spec.Owner)
+	if err != nil {
+		return nil, err
 	}
 	policy, err := s.policy.Effective(ctx, spec.Owner.ID)
 	if err != nil {
@@ -209,7 +249,7 @@ func (s *Service) Start(ctx context.Context, spec RunSpec) (Run, error) {
 	defer zeroBytes(token)
 
 	spawnSpec := host.SpawnSpec{
-		Member:           workerIdentity(spec.Owner),
+		Member:           identity,
 		RunID:            spec.RunID,
 		AttemptID:        spec.AttemptID,
 		InputSnapshotID:  spec.Snapshot.ID,
@@ -237,7 +277,7 @@ func (s *Service) EnsureStopped(ctx context.Context, owner protocol.User, runID,
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if s == nil || s.workers == nil {
+	if s == nil || s.workers == nil || s.identities == nil {
 		return errors.New("engine: 服務未完整初始化")
 	}
 	if owner.ID == "" || owner.UnixUser == "" || owner.UnixUID == 0 {
@@ -246,7 +286,10 @@ func (s *Service) EnsureStopped(ctx context.Context, owner protocol.User, runID,
 	if runID == "" || attemptID == "" {
 		return &protocol.Error{Code: "invalid_request", MessageKey: "errors.invalid_attempt_reference"}
 	}
-	identity := workerIdentity(owner)
+	identity, err := s.resolveWorkerIdentity(ctx, owner)
+	if err != nil {
+		return err
+	}
 	if _, err := s.workers.Status(ctx, identity); err != nil {
 		return workerUnavailable(err)
 	}
@@ -388,13 +431,23 @@ func noEngine(reason, message string) *protocol.Error {
 	}
 }
 
-// workerIdentity 對應成員的 worker；protocol.User 尚無家目錄欄位，Home 留空待契約補齊。
-func workerIdentity(owner protocol.User) host.WorkerIdentity {
-	return host.WorkerIdentity{
-		UserID: owner.ID,
-		Name:   owner.UnixUser,
-		UID:    owner.UnixUID,
+func (s *Service) resolveWorkerIdentity(ctx context.Context, owner protocol.User) (host.WorkerIdentity, error) {
+	if owner.ID == "" || owner.UnixUser == "" || owner.UnixUID == 0 {
+		return host.WorkerIdentity{}, &protocol.Error{Code: "invalid_request", MessageKey: "errors.invalid_worker_identity"}
 	}
+	identity, err := s.identities.WorkerIdentity(ctx, owner.ID)
+	if err != nil {
+		var protoErr *protocol.Error
+		if errors.As(err, &protoErr) && protoErr != nil {
+			return host.WorkerIdentity{}, protoErr
+		}
+		return host.WorkerIdentity{}, &protocol.Error{Code: "invalid_request", MessageKey: "errors.invalid_worker_identity"}
+	}
+	if identity.UserID != owner.ID || identity.Name != owner.UnixUser || identity.Home == "" ||
+		!filepath.IsAbs(identity.Home) || identity.UID == 0 || identity.UID != owner.UnixUID {
+		return host.WorkerIdentity{}, &protocol.Error{Code: "invalid_request", MessageKey: "errors.invalid_worker_identity"}
+	}
+	return identity, nil
 }
 
 func zeroBytes(data []byte) {

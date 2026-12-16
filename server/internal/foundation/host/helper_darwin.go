@@ -63,14 +63,6 @@ func newHelperOps(root string, serviceUID uint32) HelperOps {
 	return &darwinHelperOps{root: filepath.Clean(root), serviceUID: serviceUID}
 }
 
-func (o *darwinHelperOps) homePath(name string) string {
-	return filepath.Join(o.root, "homes", name)
-}
-
-func (o *darwinHelperOps) socketDirPath(name string) string {
-	return filepath.Join(o.root, "run", "workers", name)
-}
-
 func (o *darwinHelperOps) workerLabel(name string) string {
 	return "dev.alca.worker." + name
 }
@@ -87,7 +79,10 @@ func (o *darwinHelperOps) CreateUser(ctx context.Context, name string) (UnixUser
 		return UnixUser{}, err
 	}
 	unixName := unixUserName(name)
-	home := o.homePath(name)
+	home, err := MemberHome(o.root, name)
+	if err != nil {
+		return UnixUser{}, err
+	}
 
 	memberGID, err := lookupGroupGID(ctx, alcaMemberGroup)
 	if err != nil {
@@ -144,7 +139,11 @@ func (o *darwinHelperOps) CreateUser(ctx context.Context, name string) (UnixUser
 	if err := ensureDarwinACL(ctx, home, alcaHomeACL); err != nil {
 		return UnixUser{}, err
 	}
-	if err := ensureDirectory(o.socketDirPath(name), 0o750, int(user.UID), int(serviceGID)); err != nil {
+	socketDir, err := MemberWorkerSocketDir(o.root, name)
+	if err != nil {
+		return UnixUser{}, err
+	}
+	if err := ensureDirectory(socketDir, 0o750, int(user.UID), int(serviceGID)); err != nil {
 		return UnixUser{}, fmt.Errorf("設定 worker socket 目錄: %w", err)
 	}
 	if err := o.writeWorkerPlist(name, unixName); err != nil {

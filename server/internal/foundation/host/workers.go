@@ -106,22 +106,6 @@ func safeOptionValue(value string) bool {
 	return true
 }
 
-func workerSocketPath(identity WorkerIdentity) (string, error) {
-	if identity.Home == "" {
-		return "", invalidRequest("errors.invalid_worker_identity")
-	}
-	short, err := shortMemberName(identity.Name)
-	if err != nil {
-		return "", err
-	}
-	home := filepath.Clean(identity.Home)
-	dataRoot := filepath.Dir(filepath.Dir(home))
-	if dataRoot == "." || dataRoot == string(filepath.Separator) {
-		return "", invalidRequest("errors.invalid_worker_identity")
-	}
-	return filepath.Join(dataRoot, "run", "workers", short, "worker.sock"), nil
-}
-
 func supportedLoginEngine(engine string) (string, bool) {
 	switch strings.ToLower(strings.TrimSpace(engine)) {
 	case "claude", "claude_code", "claude-code", "claude_sub":

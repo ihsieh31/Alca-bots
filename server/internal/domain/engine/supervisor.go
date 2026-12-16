@@ -92,14 +92,8 @@ func (r *run) supervise() {
 		close(r.finishCh)
 	}()
 
-	now := r.svc.Now
-	if now == nil {
-		now = time.Now
-	}
-	stallAfter := r.svc.StallAfter
-	if stallAfter <= 0 {
-		stallAfter = defaultStallAfter
-	}
+	now := r.svc.now
+	stallAfter := r.svc.stallAfter
 	startedAt := now()
 	var deadline time.Time
 	if r.limits.MaxMinutes > 0 {
@@ -246,10 +240,7 @@ func (r *run) emitEvent(event protocol.EngineEvent) {
 func (r *run) persistSessionCandidate(sessionID string) {
 	ctx, cancel := context.WithTimeout(r.baseCtx, dbTimeout)
 	defer cancel()
-	now := r.svc.Now
-	if now == nil {
-		now = time.Now
-	}
+	now := r.svc.now
 	updatedAt := now().UTC().Format(time.RFC3339)
 	err := r.svc.db.Write(ctx, func(tx *sql.Tx) error {
 		if err := r.upsertSessionTx(ctx, tx, sessionID, updatedAt); err != nil {
@@ -282,10 +273,7 @@ func (r *run) persistSessionCandidate(sessionID string) {
 func (r *run) persistConfirmedCheckpoint() {
 	ctx, cancel := context.WithTimeout(r.baseCtx, dbTimeout)
 	defer cancel()
-	now := r.svc.Now
-	if now == nil {
-		now = time.Now
-	}
+	now := r.svc.now
 	updatedAt := now().UTC().Format(time.RFC3339)
 	err := r.svc.db.Write(ctx, func(tx *sql.Tx) error {
 		if err := r.upsertSessionTx(ctx, tx, r.sessionID, updatedAt); err != nil {
@@ -436,8 +424,8 @@ func (r *run) stopProcess() {
 }
 
 func (r *run) grace() time.Duration {
-	if r.svc.StopGrace > 0 {
-		return r.svc.StopGrace
+	if r.svc.stopGrace > 0 {
+		return r.svc.stopGrace
 	}
 	return defaultStopGrace
 }

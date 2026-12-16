@@ -32,6 +32,18 @@ engine_sessions(bot_id, room_id, engine, credential_source, session_id, updated_
 
 ## 提供的操作
 ```go
+type WorkerIdentities interface {       // 由 cmd/alcad 注入
+    WorkerIdentity(ctx context.Context, userID string) (host.WorkerIdentity, error)
+}
+
+type Options struct {
+    StallAfter time.Duration    // 零值使用 5 分鐘
+    StopGrace  time.Duration    // 零值使用 30 秒
+    Now        func() time.Time // nil 使用 time.Now
+}
+
+func New(db *store.DB, creds Credentials, policy Policies, workers host.Workers, identities WorkerIdentities, opts Options) *Service
+
 Plan(ctx, bot Bot, user User) (EnginePlan, error)       // 引擎、模型、憑證來源
 Start(ctx, RunSpec) (Run, error)
 
@@ -70,6 +82,8 @@ type Adapter interface {        // 每種引擎一個實作
 
 ### Supervisor：程序管理
 - 透過 `host.Spawner` 以 `alca-<name>` 帳號啟動：helper 讓該成員的 worker 在線，worker 以成員 UID 開引擎。
+- 啟動與停止前先向注入的 `WorkerIdentities` 取得成員的 `host.WorkerIdentity`（含 `Home`）。`UserID`、`Name`（成員的 `alca-<name>`）、`Home`（絕對路徑）與 `UID` 必須與 `RunSpec.Owner` 一致；查不到或不完整就回 `invalid_worker_identity`，不取 token、不呼叫 worker。engine 不自行拼接成員家目錄或 worker socket 路徑；路徑規則由 `host` 的 `MemberHome`、`MemberWorkerSocket` 與 `WorkerIdentityFor` 單一維護，T38 以 `identity.GetUser` 與設定的 `data_dir` 組裝後注入。
+- `StallAfter`、`StopGrace` 與 `Now` 只透過建構子的 `Options` 設定，零值使用正式預設；`Service` 不公開可寫的測試欄位。
 - **Claude Code**：每次執行一個程序；回合結束後保留 120 秒接收追加輸入（熱），之後結束；下次用 `--resume` 冷啟動。
 - **Codex**：每個「使用者 × 憑證來源」一個 `codex app-server` 程序，承載該來源下所有 bots 的 thread；沒有執行中的 turn 超過 120 秒就結束。
 - 卡住偵測：5 分鐘沒有任何事件 → `Interrupt` → 30 秒後強制結束。

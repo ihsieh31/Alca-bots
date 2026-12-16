@@ -147,11 +147,18 @@ type Session interface {                // 實作：透過 alca-sessiond
 type Platform interface {
     Info() PlatformInfo                      // OS、版本、架構、記憶體
 }
+
+// 成員家目錄與 worker socket 路徑規則的唯一來源
+func MemberHome(dataRoot, name string) (string, error)            // ALCA_DATA/homes/<name>
+func MemberWorkerSocketDir(dataRoot, name string) (string, error) // ALCA_DATA/run/workers/<name>
+func MemberWorkerSocket(dataRoot, name string) (string, error)    // ALCA_DATA/run/workers/<name>/worker.sock
+func WorkerIdentityFor(dataRoot, userID, unixName string, uid uint32) (WorkerIdentity, error)
 ```
 
 **運作方式**
 - 從 M1 起，`Accounts` 經由 unix socket 呼叫 alca-helper（唯一的 root 程序），格式見 [contracts/rpc.md](../contracts/rpc.md#alca-helper)。helper 建帳號、設 ACL，並按需啟動、停止各成員的 `alcad worker`；`_alca` 自己從不切換身分。
 - `Spawner` 先請 helper `worker.ensure` 讓該成員的 worker 在線，再經 worker socket 送出 attempt；引擎、登入指令與 git 都由 worker 以成員 uid 執行，helper 不代開引擎。部署與檢查見 [server.md](../systems/server.md#成員帳號與-worker)。
+- 成員家目錄與 worker socket 的組成只由 host 這組函式維護：`MemberHome` 組出 `ALCA_DATA/homes/<name>`，`MemberWorkerSocketDir`／`MemberWorkerSocket` 組出 `ALCA_DATA/run/workers/<name>` 與其中的 `worker.sock`，`WorkerIdentityFor` 以成員的 `alca-<name>`、uid 與資料根目錄建立含 `Home` 的 `WorkerIdentity`。helper 與 worker client 共用這組規則；領域模組不自行拼接這些路徑，engine 則透過注入的 `WorkerIdentities` 取得完整身分。
 - `Session` 經由 unix socket 呼叫 alca-sessiond，格式見 [contracts/rpc.md](../contracts/rpc.md#alca-sessiond)。
 - helper 的 RPC `name` 是未加前綴的短名稱；`alca-<name>` 由 helper 自己組出（[contracts/rpc.md](../contracts/rpc.md#alca-helper) 的命名規則），呼叫端不重複加前綴。M1 只啟用 Accounts、Workers、Logins、FS、store、bus、vault、audit；Session 留到 M5。
 - 每個介面都有記憶體內的假實作（`hosttest`），讓領域模組的測試不需要真的建帳號或開容器。

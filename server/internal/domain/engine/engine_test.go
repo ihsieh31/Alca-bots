@@ -135,6 +135,39 @@ func (f *fakePolicies) setPolicy(policy protocol.Policy) {
 	f.policy = policy
 }
 
+type fakeIdentities struct {
+	mu         sync.Mutex
+	identities map[string]host.WorkerIdentity
+	err        error
+	calls      []string
+}
+
+func (f *fakeIdentities) WorkerIdentity(_ context.Context, userID string) (host.WorkerIdentity, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, userID)
+	if f.err != nil {
+		return host.WorkerIdentity{}, f.err
+	}
+	identity, ok := f.identities[userID]
+	if !ok {
+		return host.WorkerIdentity{}, errors.New("找不到成員")
+	}
+	return identity, nil
+}
+
+func (f *fakeIdentities) set(userID string, identity host.WorkerIdentity) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.identities[userID] = identity
+}
+
+func (f *fakeIdentities) callCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.calls)
+}
+
 type stopAttemptCall struct {
 	identity  host.WorkerIdentity
 	runID     string
@@ -149,6 +182,7 @@ type fakeWorkers struct {
 	liveTokens     [][]byte
 	tokenCopies    [][]byte
 	statusCalls    int
+	statusMembers  []host.WorkerIdentity
 	activeAttempts []string
 	statusErr      error
 	stopCalls      []stopAttemptCall
@@ -172,10 +206,11 @@ func (f *fakeWorkers) Spawn(ctx context.Context, spec host.SpawnSpec) (host.Proc
 	return nil, &protocol.Error{Code: "worker_unavailable", MessageKey: "errors.worker_unavailable"}
 }
 
-func (f *fakeWorkers) Status(context.Context, host.WorkerIdentity) (host.WorkerStatus, error) {
+func (f *fakeWorkers) Status(_ context.Context, identity host.WorkerIdentity) (host.WorkerStatus, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.statusCalls++
+	f.statusMembers = append(f.statusMembers, identity)
 	if f.statusErr != nil {
 		return host.WorkerStatus{}, f.statusErr
 	}
@@ -197,6 +232,12 @@ func (f *fakeWorkers) snapshot() ([]host.SpawnSpec, [][]byte, [][]byte, int, []s
 		append([][]byte(nil), f.tokenCopies...),
 		f.statusCalls,
 		append([]stopAttemptCall(nil), f.stopCalls...)
+}
+
+func (f *fakeWorkers) statuses() []host.WorkerIdentity {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]host.WorkerIdentity(nil), f.statusMembers...)
 }
 
 type fakeProcess struct {
@@ -287,14 +328,21 @@ func (c *fakeClock) Advance(duration time.Duration) {
 }
 
 type harness struct {
-	db       *store.DB
-	creds    *fakeCreds
-	policies *fakePolicies
-	workers  *fakeWorkers
-	service  *engine.Service
+	db         *store.DB
+	creds      *fakeCreds
+	policies   *fakePolicies
+	workers    *fakeWorkers
+	identities *fakeIdentities
+	service    *engine.Service
 }
 
+const testDataRoot = "/Users/Shared/AlcaData"
+
 func newHarness(t *testing.T) *harness {
+	return newHarnessWithOptions(t, engine.Options{})
+}
+
+func newHarnessWithOptions(t *testing.T, opts engine.Options) *harness {
 	t.Helper()
 	ctx := context.Background()
 	db, err := store.Open(filepath.Join(t.TempDir(), "alca.sqlite"), store.Options{})
@@ -308,12 +356,20 @@ func newHarness(t *testing.T) *harness {
 	creds := &fakeCreds{secret: &fakeSecret{value: []byte("test-token")}}
 	policies := &fakePolicies{policy: defaultPolicy()}
 	workers := &fakeWorkers{}
+	identities := &fakeIdentities{identities: map[string]host.WorkerIdentity{}}
+	user := defaultUser()
+	identity, err := host.WorkerIdentityFor(testDataRoot, user.ID, user.UnixUser, user.UnixUID)
+	if err != nil {
+		t.Fatalf("建立預設 worker 身分: %v", err)
+	}
+	identities.set(user.ID, identity)
 	return &harness{
-		db:       db,
-		creds:    creds,
-		policies: policies,
-		workers:  workers,
-		service:  engine.New(db, creds, policies, workers),
+		db:         db,
+		creds:      creds,
+		policies:   policies,
+		workers:    workers,
+		identities: identities,
+		service:    engine.New(db, creds, policies, workers, identities, opts),
 	}
 }
 
@@ -552,8 +608,15 @@ func TestStartNeverFallsBackFromWorker(t *testing.T) {
 		}
 
 		got := spawnSpecs[0]
-		if got.Member.UserID != user.ID || got.Member.Name != user.UnixUser || got.Member.UID != user.UnixUID {
-			t.Fatalf("Member = %+v，預期對應成員 uid 的 worker", got.Member)
+		wantMember, err := host.WorkerIdentityFor(testDataRoot, user.ID, user.UnixUser, user.UnixUID)
+		if err != nil {
+			t.Fatalf("建立預期 worker 身分: %v", err)
+		}
+		if got.Member != wantMember {
+			t.Fatalf("Member = %+v，預期 %+v（含家目錄）", got.Member, wantMember)
+		}
+		if wantMember.Home != filepath.Join(testDataRoot, "homes", "alice") {
+			t.Fatalf("家目錄 = %q，預期 ALCA_DATA/homes/<name>", wantMember.Home)
 		}
 		if got.RunID != spec.RunID || got.AttemptID != spec.AttemptID ||
 			got.InputSnapshotID != spec.Snapshot.ID || got.WorkspaceVersion != spec.Snapshot.WorkspaceVersion ||
@@ -600,6 +663,92 @@ func TestStartNeverFallsBackFromWorker(t *testing.T) {
 		spawnSpecs, _, _, _, _ := h.workers.snapshot()
 		if len(spawnSpecs) != 0 || len(h.creds.resolved()) != 0 {
 			t.Fatalf("非 active 成員不應取 token 或呼叫 Spawn")
+		}
+	})
+}
+
+func TestStartRequiresCompleteWorkerIdentity(t *testing.T) {
+	ctx := context.Background()
+	user := defaultUser()
+	bot := defaultBot()
+
+	t.Run("provider 缺少家目錄時拒絕且不取 token 或啟動", func(t *testing.T) {
+		h := newHarness(t)
+		h.identities.set(user.ID, host.WorkerIdentity{
+			UserID: user.ID,
+			Name:   user.UnixUser,
+			UID:    user.UnixUID,
+		})
+		_, err := h.service.Start(ctx, defaultSpec(user, bot, "run_identity", "att_identity"))
+		protoErr := assertProtocolError(t, err, "invalid_request")
+		if protoErr.MessageKey != "errors.invalid_worker_identity" {
+			t.Fatalf("message_key = %q", protoErr.MessageKey)
+		}
+		spawnSpecs, _, _, _, _ := h.workers.snapshot()
+		if len(spawnSpecs) != 0 || len(h.creds.resolved()) != 0 {
+			t.Fatalf("身分不完整時不應取 token 或呼叫 Spawn")
+		}
+	})
+
+	t.Run("provider 失敗時不退回其他身分", func(t *testing.T) {
+		h := newHarness(t)
+		h.identities.err = errors.New("identity 暫時不可用")
+		_, err := h.service.Start(ctx, defaultSpec(user, bot, "run_identity", "att_identity"))
+		protoErr := assertProtocolError(t, err, "invalid_request")
+		if protoErr.MessageKey != "errors.invalid_worker_identity" {
+			t.Fatalf("message_key = %q", protoErr.MessageKey)
+		}
+		spawnSpecs, _, _, _, _ := h.workers.snapshot()
+		if len(spawnSpecs) != 0 || len(h.creds.resolved()) != 0 {
+			t.Fatalf("provider 失敗時不應取 token 或呼叫 Spawn")
+		}
+	})
+
+	t.Run("provider 回傳不同 uid 時拒絕", func(t *testing.T) {
+		h := newHarness(t)
+		h.identities.set(user.ID, host.WorkerIdentity{
+			UserID: user.ID,
+			Name:   user.UnixUser,
+			Home:   filepath.Join(testDataRoot, "homes", "alice"),
+			UID:    user.UnixUID + 1,
+		})
+		_, err := h.service.Start(ctx, defaultSpec(user, bot, "run_identity", "att_identity"))
+		assertProtocolError(t, err, "invalid_request")
+		spawnSpecs, _, _, _, _ := h.workers.snapshot()
+		if len(spawnSpecs) != 0 {
+			t.Fatalf("uid 不一致時不應呼叫 Spawn")
+		}
+	})
+
+	t.Run("provider 回傳不同 unix 名稱時拒絕", func(t *testing.T) {
+		h := newHarness(t)
+		h.identities.set(user.ID, host.WorkerIdentity{
+			UserID: user.ID,
+			Name:   "alca-bob",
+			Home:   filepath.Join(testDataRoot, "homes", "bob"),
+			UID:    user.UnixUID,
+		})
+		_, err := h.service.Start(ctx, defaultSpec(user, bot, "run_identity", "att_identity"))
+		assertProtocolError(t, err, "invalid_request")
+		spawnSpecs, _, _, _, _ := h.workers.snapshot()
+		if len(spawnSpecs) != 0 {
+			t.Fatalf("unix 名稱不一致時不應呼叫 Spawn")
+		}
+	})
+
+	t.Run("provider 回傳相對家目錄時拒絕", func(t *testing.T) {
+		h := newHarness(t)
+		h.identities.set(user.ID, host.WorkerIdentity{
+			UserID: user.ID,
+			Name:   user.UnixUser,
+			Home:   "homes/alice",
+			UID:    user.UnixUID,
+		})
+		_, err := h.service.Start(ctx, defaultSpec(user, bot, "run_identity", "att_identity"))
+		assertProtocolError(t, err, "invalid_request")
+		spawnSpecs, _, _, _, _ := h.workers.snapshot()
+		if len(spawnSpecs) != 0 {
+			t.Fatalf("相對家目錄時不應呼叫 Spawn")
 		}
 	})
 }
@@ -708,8 +857,13 @@ func TestEnsureStoppedConfirmsWorkerAttempt(t *testing.T) {
 			t.Fatalf("Status 次數=%d StopAttempt 次數=%d，應先查狀態再停止", statusCalls, len(stopCalls))
 		}
 		if stopCalls[0].runID != "run_1" || stopCalls[0].attemptID != "att_1" ||
-			stopCalls[0].identity.UID != user.UnixUID || stopCalls[0].identity.Name != user.UnixUser {
+			stopCalls[0].identity.UID != user.UnixUID || stopCalls[0].identity.Name != user.UnixUser ||
+			stopCalls[0].identity.Home != filepath.Join(testDataRoot, "homes", "alice") {
 			t.Fatalf("StopAttempt 參數 = %+v", stopCalls[0])
+		}
+		statuses := h.workers.statuses()
+		if len(statuses) < 2 || statuses[0].Home != filepath.Join(testDataRoot, "homes", "alice") {
+			t.Fatalf("Status 身分 = %+v，應帶完整家目錄", statuses)
 		}
 	})
 
@@ -726,13 +880,26 @@ func TestEnsureStoppedConfirmsWorkerAttempt(t *testing.T) {
 		err := h.service.EnsureStopped(ctx, user, "run_1", "att_1")
 		assertProtocolError(t, err, "worker_unavailable")
 	})
+
+	t.Run("身分查詢失敗時不呼叫 worker", func(t *testing.T) {
+		h := newHarness(t)
+		h.identities.err = errors.New("identity 暫時不可用")
+		err := h.service.EnsureStopped(ctx, user, "run_1", "att_1")
+		assertProtocolError(t, err, "invalid_request")
+		_, _, _, statusCalls, stopCalls := h.workers.snapshot()
+		if statusCalls != 0 || len(stopCalls) != 0 {
+			t.Fatalf("身分查詢失敗時不應呼叫 worker: status=%d stop=%d", statusCalls, len(stopCalls))
+		}
+	})
 }
 
 func TestStalledProcessInterruptedAndReaped(t *testing.T) {
 	ctx := context.Background()
-	h := newHarness(t)
-	h.service.StallAfter = 30 * time.Millisecond
-	h.service.StopGrace = 150 * time.Millisecond
+	const stopGrace = 150 * time.Millisecond
+	h := newHarnessWithOptions(t, engine.Options{
+		StallAfter: 30 * time.Millisecond,
+		StopGrace:  stopGrace,
+	})
 	h.creds.secret = &fakeSecret{value: []byte("token")}
 	proc := newFakeProcess()
 	h.workers.spawnFunc = func(context.Context, host.SpawnSpec) (host.Process, error) { return proc, nil }
@@ -762,8 +929,8 @@ func TestStalledProcessInterruptedAndReaped(t *testing.T) {
 	if cancelCalls != 1 || waitCalls < 1 {
 		t.Fatalf("Cancel 次數=%d Wait 次數=%d，預期程序已中斷並回收", cancelCalls, waitCalls)
 	}
-	if cancelDeadline <= 0 || cancelDeadline > h.service.StopGrace+50*time.Millisecond {
-		t.Fatalf("Cancel deadline = %v，應受 StopGrace %v 限制", cancelDeadline, h.service.StopGrace)
+	if cancelDeadline <= 0 || cancelDeadline > stopGrace+50*time.Millisecond {
+		t.Fatalf("Cancel deadline = %v，應受 StopGrace %v 限制", cancelDeadline, stopGrace)
 	}
 }
 
@@ -867,12 +1034,11 @@ func TestRunLimitsFromPolicy(t *testing.T) {
 	})
 
 	t.Run("期限超過政策上限回 done limit", func(t *testing.T) {
-		h := newHarness(t)
+		clock := newFakeClock(time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC))
+		h := newHarnessWithOptions(t, engine.Options{Now: clock.Now})
 		policy := defaultPolicy()
 		policy.RunLimits = protocol.RunLimits{MaxMinutes: 1, MaxToolCalls: 100}
 		h.policies.setPolicy(policy)
-		clock := newFakeClock(time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC))
-		h.service.Now = clock.Now
 		h.creds.secret = &fakeSecret{value: []byte("token")}
 		proc := newFakeProcess()
 		proc.send(`{"type":"system","subtype":"init","session_id":"sess_min"}`)
