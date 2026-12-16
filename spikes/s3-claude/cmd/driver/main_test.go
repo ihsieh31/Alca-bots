@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strconv"
@@ -492,11 +494,11 @@ func TestDriverCancelUsesSignalGroup(t *testing.T) {
 
 	var mu sync.Mutex
 	var got []syscall.Signal
-	rc.signalGroup = func(asUser string, euid, pgid int, sig syscall.Signal) {
+	rc.signalGroup = func(asUser string, euid, pgid int, sig syscall.Signal) error {
 		mu.Lock()
 		got = append(got, sig)
 		mu.Unlock()
-		_ = syscall.Kill(-pgid, sig)
+		return syscall.Kill(-pgid, sig)
 	}
 
 	var stdout, stderr bytes.Buffer
@@ -516,5 +518,215 @@ func TestDriverEarlyExit(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	if code := runWithConfig(rc, &stdout, &stderr); code == 0 {
 		t.Fatalf("expected non-zero exit, stdout=%s", stdout.String())
+	}
+}
+
+func TestDriverCancelSignalFailure(t *testing.T) {
+	rc := baseRunConfig(t)
+	rc.turns = []string{"HANG"}
+	rc.cancelAfter = 80 * time.Millisecond
+	rc.cancelGrace = 60 * time.Millisecond
+	rc.killWait = 80 * time.Millisecond
+	rc.signalGroup = func(asUser string, euid, pgid int, sig syscall.Signal) error {
+		return errors.New("sudo: a password is required")
+	}
+
+	var stdout, stderr bytes.Buffer
+	code := runWithConfig(rc, &stdout, &stderr)
+	fields := parseCancelLine(stdout.String())
+	if code == 0 {
+		t.Fatalf("expected non-zero exit when signal fails, stdout=%s stderr=%s", stdout.String(), stderr.String())
+	}
+	if fields["signal_ok"] != "false" {
+		t.Fatalf("signal_ok = %q, want false; fields=%v", fields["signal_ok"], fields)
+	}
+	if fields["signal_error"] == "" || fields["signal_error"] == "none" {
+		t.Fatalf("missing signal_error: %v", fields)
+	}
+	if !strings.Contains(stderr.String(), "send SIGTERM failed") {
+		t.Fatalf("stderr missing signal failure: %s", stderr.String())
+	}
+	if pgid, err := strconv.Atoi(fields["pgid"]); err == nil {
+		_ = syscall.Kill(-pgid, syscall.SIGKILL)
+	}
+}
+
+func TestDriverCancelTooShort(t *testing.T) {
+	rc := baseRunConfig(t)
+	rc.turns = []string{"Hello"}
+	rc.cancelAfter = 200 * time.Millisecond
+	rc.cancelGrace = 100 * time.Millisecond
+	rc.killWait = 100 * time.Millisecond
+
+	var stdout, stderr bytes.Buffer
+	code := runWithConfig(rc, &stdout, &stderr)
+	if code == 0 {
+		t.Fatalf("expected non-zero exit when turn finishes before cancel, stdout=%s", stdout.String())
+	}
+	fields := parseCancelLine(stdout.String())
+	if fields["too_short"] != "true" {
+		t.Fatalf("too_short = %q, want true; stdout=%s", fields["too_short"], stdout.String())
+	}
+	if termS, err := strconv.ParseFloat(fields["term_s"], 64); err != nil || termS < 0 {
+		t.Fatalf("term_s = %q, want non-negative number", fields["term_s"])
+	}
+	if !strings.Contains(stderr.String(), "longer prompt") {
+		t.Fatalf("stderr missing longer prompt hint: %s", stderr.String())
+	}
+}
+
+func TestDriverCancelTooShortAfterResultHang(t *testing.T) {
+	rc := baseRunConfig(t)
+	rc.turns = []string{"HANG_AFTER_RESULT"}
+	rc.cancelAfter = 100 * time.Millisecond
+	rc.cancelGrace = 100 * time.Millisecond
+	rc.killWait = 100 * time.Millisecond
+
+	var stdout, stderr bytes.Buffer
+	code := runWithConfig(rc, &stdout, &stderr)
+	if code == 0 {
+		t.Fatalf("expected non-zero exit when result arrived before cancel, stdout=%s", stdout.String())
+	}
+	fields := parseCancelLine(stdout.String())
+	if fields["too_short"] != "true" {
+		t.Fatalf("too_short = %q, want true; stdout=%s", fields["too_short"], stdout.String())
+	}
+}
+
+func TestDriverCancelResidualChildDetected(t *testing.T) {
+	child := exec.Command("sleep", "10")
+	if err := child.Start(); err != nil {
+		t.Fatalf("start child: %v", err)
+	}
+	childPID := child.Process.Pid
+	defer func() {
+		_ = child.Process.Kill()
+		_, _ = child.Process.Wait()
+	}()
+
+	rc := baseRunConfig(t)
+	rc.turns = []string{"HANG"}
+	rc.cancelAfter = 80 * time.Millisecond
+	rc.cancelGrace = 100 * time.Millisecond
+	rc.killWait = 100 * time.Millisecond
+	rc.listProcs = func(rootPid int) []procInfo {
+		return []procInfo{
+			{PID: rootPid, PPID: 1, PGID: rootPid, User: "root", Comm: "sudo"},
+			{PID: childPID, PPID: rootPid, PGID: rootPid, User: "alcaspike-a", Comm: "claude"},
+		}
+	}
+
+	var stdout, stderr bytes.Buffer
+	code := runWithConfig(rc, &stdout, &stderr)
+	if code == 0 {
+		t.Fatalf("expected non-zero exit with residual child, stdout=%s", stdout.String())
+	}
+	fields := parseCancelLine(stdout.String())
+	if !strings.Contains(fields["residual"], strconv.Itoa(childPID)) {
+		t.Fatalf("residual = %q, want pid %d; stdout=%s", fields["residual"], childPID, stdout.String())
+	}
+}
+
+func TestDriverCancelResidualDetachedChildTracked(t *testing.T) {
+	child := exec.Command("sleep", "10")
+	if err := child.Start(); err != nil {
+		t.Fatalf("start child: %v", err)
+	}
+	childPID := child.Process.Pid
+	defer func() {
+		_ = child.Process.Kill()
+		_, _ = child.Process.Wait()
+	}()
+
+	calls := 0
+	rc := baseRunConfig(t)
+	rc.turns = []string{"HANG"}
+	rc.cancelAfter = 80 * time.Millisecond
+	rc.cancelGrace = 100 * time.Millisecond
+	rc.killWait = 100 * time.Millisecond
+	rc.listProcs = func(rootPid int) []procInfo {
+		calls++
+		if calls <= 2 {
+			return []procInfo{
+				{PID: rootPid, PPID: 1, PGID: rootPid, User: "root", Comm: "sudo"},
+				{PID: childPID, PPID: rootPid, PGID: childPID, User: "alcaspike-a", Comm: "helper"},
+			}
+		}
+		// 取消後子程序被 reparent 到 PID 1 且保有獨立程序組；只有先前追蹤過才抓得到。
+		return []procInfo{
+			{PID: childPID, PPID: 1, PGID: childPID, User: "alcaspike-a", Comm: "helper"},
+		}
+	}
+
+	var stdout, stderr bytes.Buffer
+	code := runWithConfig(rc, &stdout, &stderr)
+	if code == 0 {
+		t.Fatalf("expected non-zero exit with detached residual child, stdout=%s", stdout.String())
+	}
+	fields := parseCancelLine(stdout.String())
+	if !strings.Contains(fields["residual"], strconv.Itoa(childPID)) {
+		t.Fatalf("residual = %q, want pid %d; stdout=%s", fields["residual"], childPID, stdout.String())
+	}
+	if !strings.Contains(fields["descendants"], strconv.Itoa(childPID)) {
+		t.Fatalf("descendants = %q, want pid %d; stdout=%s", fields["descendants"], childPID, stdout.String())
+	}
+}
+
+func TestDetectVersionNoDirectFallbackAsUser(t *testing.T) {
+	dir := t.TempDir()
+	sudo := filepath.Join(dir, "sudo")
+	if err := os.WriteFile(sudo, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got := detectVersion(fakeClaudePath(t), "alcaspike-a", t.TempDir(), t.TempDir(), dir)
+	if got != "unknown" {
+		t.Fatalf("detectVersion = %q, want unknown when test-user execution fails", got)
+	}
+}
+
+func TestDetectEnginePIDAndDescendants(t *testing.T) {
+	procs := []procInfo{
+		{PID: 100, PPID: 1, PGID: 100, User: "root", Comm: "sudo"},
+		{PID: 101, PPID: 100, PGID: 100, User: "root", Comm: "env"},
+		{PID: 102, PPID: 101, PGID: 100, User: "alcaspike-a", Comm: "/Users/Shared/AlcaSpike/bin/claude"},
+		{PID: 103, PPID: 102, PGID: 100, User: "alcaspike-a", Comm: "node"},
+	}
+	pid, u := detectEnginePID(100, procs, "/Users/Shared/AlcaSpike/bin/claude", "alcaspike-a")
+	if pid != 102 || u != "alcaspike-a" {
+		t.Fatalf("detectEnginePID = (%d, %q), want (102, alcaspike-a)", pid, u)
+	}
+	desc := descendantPIDs(100, procs)
+	want := []int{101, 102, 103}
+	if !reflect.DeepEqual(desc, want) {
+		t.Fatalf("descendantPIDs = %v, want %v", desc, want)
+	}
+	// comm 被截短時仍能以 basename 比對。
+	procs[2].Comm = "claude"
+	pid, _ = detectEnginePID(100, procs, "/Users/Shared/AlcaSpike/bin/claude", "alcaspike-a")
+	if pid != 102 {
+		t.Fatalf("detectEnginePID with short comm = %d, want 102", pid)
+	}
+	// sudo 直接 exec 引擎時，rootPid 本身就是測試帳號的 claude。
+	direct := []procInfo{
+		{PID: 200, PPID: 1, PGID: 200, User: "alcaspike-a", Comm: "/Users/Shared/AlcaSpike/bin/claude"},
+	}
+	pid, u = detectEnginePID(200, direct, "/Users/Shared/AlcaSpike/bin/claude", "alcaspike-a")
+	if pid != 200 || u != "alcaspike-a" {
+		t.Fatalf("detectEnginePID direct exec = (%d, %q), want (200, alcaspike-a)", pid, u)
+	}
+}
+
+func TestDriverReportsEnginePID(t *testing.T) {
+	rc := baseRunConfig(t)
+	rc.turns = []string{"Hello"}
+	rc.listProcs = func(rootPid int) []procInfo {
+		return []procInfo{{PID: rootPid, PPID: 1, PGID: rootPid, User: "tester", Comm: "fake-claude.sh"}}
+	}
+	var stdout, stderr bytes.Buffer
+	if code := runWithConfig(rc, &stdout, &stderr); code != 0 {
+		t.Fatalf("code=%d stderr=%s stdout=%s", code, stderr.String(), stdout.String())
+	}
+	if !strings.Contains(stdout.String(), "ENGINE ") {
+		t.Fatalf("stdout missing ENGINE line:\n%s", stdout.String())
 	}
 }

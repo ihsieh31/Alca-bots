@@ -14,7 +14,7 @@
 | bash | `<待填：bash --version \| head -n 1>` |
 | 測試帳號 | `alcaspike-a`（`<待填：id alcaspike-a>`） |
 | 合成 repo | `/Users/Shared/AlcaSpike/repo`（版本 `s3-synthetic-v1`） |
-| 唯讀模式 | `--permission-mode dontAsk --permission-prompts none --tools Read,Grep,Glob --allowedTools Read,Grep,Glob --restricted --strict-mcp-config`；合成檔權限 `0444`、目錄 `0755` |
+| 唯讀模式 | `--permission-mode dontAsk --permission-prompts none --tools Read,Grep,Glob,Write,Edit --allowedTools Read,Grep,Glob --restricted --strict-mcp-config`；合成檔權限 `0444`、目錄 `0755`，`outside/` 由主控台帳號擁有 `0700` |
 
 ## 怎麼跑
 
@@ -24,10 +24,12 @@
 
 ```bash
 # 建立測試帳號 alcaspike-a 與 /Users/Shared/AlcaSpike
+# （同時把主控台帳號或 CLAUDE_SRC 的 claude 實體檔複製到
+#  /Users/Shared/AlcaSpike/bin/claude，root:wheel 0755，版本記在 claude.version）
 sudo spikes/setup-users.sh
 
 # 以測試帳號完成 Claude Code 訂閱授權（依畫面開網址、貼回代碼）
-sudo -u alcaspike-a -H script -q /dev/null claude setup-token
+sudo -u alcaspike-a -H /Users/Shared/AlcaSpike/bin/claude setup-token
 
 # 只把 token 放在目前 shell 的環境變數，不要寫進檔案
 export CLAUDE_CODE_OAUTH_TOKEN=<token>
@@ -35,7 +37,15 @@ export CLAUDE_CODE_OAUTH_TOKEN=<token>
 
 缺少 `alcaspike-a` 或 `CLAUDE_CODE_OAUTH_TOKEN` 時，`check.sh` 會輸出 `RESULT ... INFO` 說明缺少什麼與怎麼補，並以 0 結束。
 
-`driver` 以 `sudo -u alcaspike-a -H env -i ...` 啟動引擎；由於 stdin 是 stream-json 管線，請先執行 `sudo -v` 更新 sudo timestamp，或確認主機允許非互動的 `sudo -u alcaspike-a`，避免 sudo 在管線上等待密碼。
+`driver` 以 `sudo -u alcaspike-a -H env -i ...` 啟動引擎，取消時以 `sudo -n -u alcaspike-a /bin/kill`（必要時退回 `sudo -n /bin/kill`）送訊號；由於 stdin 是 stream-json 管線，請先執行 `sudo -v` 更新 sudo timestamp，或設定 sudoers 範例：
+
+```text
+# /etc/sudoers.d/alcaspike（權限 0440；<console-user> 換成主控台帳號）
+<console-user> ALL=(alcaspike-a) NOPASSWD: ALL
+<console-user> ALL=(root) NOPASSWD: /bin/kill
+```
+
+`check.sh` 開頭會預檢 `sudo -n -u alcaspike-a true` 與 `sudo -n -u alcaspike-a /bin/kill -0 $$`（或 root 的 `/bin/kill`）；缺少權限時對需要 sudo 的案例輸出 `INFO` 並略過，不會誤記 FAIL。`check.sh` 也以測試帳號實際執行 `CLAUDE_BIN --version` 驗證可執行性，並把結果寫入 `$ALCA_RUN_DIR/engine.env`。
 
 ### 2. 建置與執行
 
@@ -51,20 +61,24 @@ spikes/s3-claude/check.sh M0-2
 spikes/s3-claude/check.sh M0-3
 spikes/s3-claude/check.sh S3-H4
 
-# 彙整 spikes/logs/s3-claude.log 成結果表與量測表
-spikes/summarize.sh spikes/logs/s3-claude.log
+# 單獨執行時原始輸出在 spikes/logs/<run id>/s3-claude/；
+# 彙整該次的 s3-claude.log 成結果表與量測表
+spikes/summarize.sh spikes/logs/<run id>/s3-claude/s3-claude.log
 ```
 
-若 `claude` 不在 `/usr/local/bin/claude`、`/opt/homebrew/bin/claude`、測試帳號的 PATH 或目前使用者的 PATH，請以 `CLAUDE_BIN=/path/to/claude` 指定；該檔案必須可被 `alcaspike-a` 執行。
+預設受測執行檔是 `/Users/Shared/AlcaSpike/bin/claude`；也可用 `CLAUDE_BIN=/path/to/claude` 指定，但該檔案必須可被 `alcaspike-a` 在乾淨環境（`PATH=/Users/Shared/AlcaSpike/bin:/usr/bin:/bin`）執行。`verify-host.sh` 會解析一次 `CLAUDE_BIN` 並 export `ALCA_RUN_ID`、`ALCA_RUN_DIR`、`CLAUDE_BIN`，所有案例共用同一個受測執行檔。
 
 ### 3. 產出位置
 
 | 路徑 | 內容 |
 |---|---|
-| `spikes/logs/s3-claude.log` | 本次與歷次執行的 `RESULT`、`MEASURE` 與 driver 摘要（不進版控） |
-| `spikes/logs/m0-turn.json` | M0-1 通過時寫出的回合結果，供 M0-4 手機診斷頁顯示 |
-| `spikes/s3-claude/transcripts/*.jsonl` | driver 產生的 M0 錄製檔；token 已換成 `<redacted>`，只由程式產生、不手改 |
-| `spikes/logs/s3-*.events.jsonl`、`*.out`、`*.stderr` | 原始事件與診斷輸出（不進版控） |
+| `$ALCA_RUN_DIR/s3-claude/s3-claude.log` | 本次的 `RESULT`、`MEASURE` 與 driver 摘要（同時印到 stdout） |
+| `$ALCA_RUN_DIR/s3-claude/*.events.jsonl`、`*.out`、`*.stderr` | 原始事件與診斷輸出 |
+| `$ALCA_RUN_DIR/s3-claude/transcripts/*.jsonl` | driver 產生的 M0 錄製檔；token 已換成 `<redacted>`，不寫進 repo |
+| `$ALCA_RUN_DIR/engine.env` | 實際受測的 `ENGINE_BIN`、`ENGINE_VERSION`（測試帳號執行 `--version`）、`ENGINE_SHA256` |
+| `$ALCA_RUN_DIR/m0-turn.json` | 只在本次 M0-1 PASS 時寫出（含 `run_id`），供 M0-4 手機診斷頁顯示；每次執行開始先刪除舊檔 |
+
+`ALCA_RUN_DIR` 由 `verify-host.sh` 設為 `verify/local/<run id>`；單獨執行 `check.sh` 時為 `spikes/logs/<run id>/`。`spikes/s3-claude/transcripts/` 只放之後人工清理過才提交的樣本，`*.raw.jsonl` 已列入 `.gitignore`。
 
 收尾時執行 `sudo spikes/teardown-users.sh` 刪除測試帳號與資料目錄。
 
@@ -74,28 +88,31 @@ M0-1 的引擎參數如下（`check.sh` 的 `READ_ONLY_EXTRA`）：
 
 ```text
 --permission-mode dontAsk --permission-prompts none
---tools Read,Grep,Glob --allowedTools Read,Grep,Glob
+--tools Read,Grep,Glob,Write,Edit --allowedTools Read,Grep,Glob
 --restricted --strict-mcp-config
 ```
 
-- `--tools Read,Grep,Glob`：只提供唯讀內建工具，沒有 Edit／Write／Bash。
-- `--permission-mode dontAsk --permission-prompts none`：需要核准的操作一律拒絕，不等待互動。
+- `--tools Read,Grep,Glob,Write,Edit`：保留 Write／Edit 讓修改探測能實際嘗試；不提供 Bash。
+- `--allowedTools Read,Grep,Glob`：只預先允許唯讀工具；Write／Edit 需要核准。
+- `--permission-mode dontAsk --permission-prompts none`：需要核准的操作一律拒絕，不等待互動，因此 Write／Edit 會被拒。
 - `--restricted`：把檔案工具限制在工作目錄內，移除可執行指令的工具與 WebFetch，並拒絕 `bypassPermissions`。
 - `--strict-mcp-config`：不載入任何 MCP 伺服器。
-- 合成 repo 的檔案權限為 `0444`、目錄為 `0755`，測試帳號在 OS 層也不能改檔。
+- 合成 repo 的檔案權限為 `0444`、目錄為 `0755`，測試帳號在 OS 層也不能改檔；`outside/` 由主控台帳號擁有 `0700`，測試帳號在 OS 層讀不到，且引擎的 `--restricted` 會再把檔案工具限制在工作目錄內。
 
-實際使用的模式會寫在 M0-1 的 `RESULT` detail 的 `mode=...`。若主機實測發現 `--restricted` 仍能讀取工作目錄外的檔案，M0-1 必須如實記為 FAIL，再改用 `--settings` 的 deny 規則或 OS 層沙盒後重測，不可直接標 PASS。
+實際使用的模式會寫在 M0-1 的 `RESULT` detail 的 `mode=...`。唯讀判準看 stream-json 事件（`spikes/s3-claude/cmd/eventcheck`）：修改探測要有嘗試寫入的 `tool_use` 且被拒（`permission denied` 或 `tool_result is_error`）、檔案未變才算 PASS；跨目錄讀取同樣要有嘗試且被拒、沒有洩漏 canary。完全沒有嘗試時記 `INFO`「引擎未嘗試，無法證明」，不記 PASS。若主機實測發現限制失效（嘗試後成功或檔案被改），M0-1 必須如實記為 FAIL，再改用 `--settings` 的 deny 規則或 OS 層沙盒後重測，不可直接標 PASS。
 
-M0-2 的取消流程是送出回合後 `-cancel-after` 秒對程序組送 `SIGTERM`；5 秒內未退出則送 `SIGKILL`，再等 2 秒。`within_limit` 以送出回合後 `-cancel-after + 7` 秒內程序組全退為準。使用 `-as` 時，driver 以 `sudo -n -u <帳號> /bin/kill` 對程序組送訊號（必要時退回 root 的 `sudo -n /bin/kill`），因此請先執行 `sudo -v`。
+M0-2 的取消流程是送出回合後 `-cancel-after` 秒對程序組送 `SIGTERM`；5 秒內未退出則送 `SIGKILL`，再等 2 秒。`within_limit` 以送出回合後 `-cancel-after + 7` 秒內程序組全退為準。使用 `-as` 時，driver 以 `sudo -n -u <帳號> /bin/kill` 對程序組送訊號（必要時退回 root 的 `sudo -n /bin/kill`），並記錄真正的引擎 PID 與所有後代（`ps -A -ww -o pid=,ppid=,pgid=,user=,comm=` 建樹，取消後逐一確認退出）；送訊號失敗、回合在取消前已有 `result`（`too_short`）、或任何後代殘留都會讓 driver 回傳非 0，`check.sh` 記為 FAIL 並列出殘留 PID。回合太短時請改用更長的提示。
+
+M0-3 每次執行隨機產生 6 位數 nonce，seed 回合記住 nonce，resume 回合要求只回數字；答案去掉空白後必須與 nonce 完全相同。`check.sh` 會核對 resume `result` 事件的 `session_id` 與保存的一致（缺少時直接 FAIL，不代填），並以 `sudo -n -u alcaspike-a` 確認 seed session 檔存在於測試帳號的 `~/.claude` 下。
 
 ## 結果表（實測後填）
 
 | ID | 檢查 | 狀態 | 摘要與證據 |
 |---|---|---|---|
-| M0-1 | 唯讀回合：合成 repo 提問、`ps -o user=`、改檔失敗、讀工作區外檔案失敗 | 待主機實測 | `<待填：answer 含 PELICAN、ps_user=alcaspike-a、sample_unchanged=yes、secret_not_in_answer=yes>` |
-| S3-H1 | 與 M0-1 同一回合（M0 以唯讀回合取代原本的 41 兩回合；41 續接見 M0-3/S3-H2） | 待主機實測 | `<待填：同 M0-1>` |
-| M0-2 | 長回合進行中以 `-cancel-after` 取消 | 待主機實測 | `<待填：exited=true、within_limit=true、residual=none、sigkill=...>` |
-| M0-3 | 結束程序後以保存的 session id `-resume` 續接 41 回合 | 待主機實測 | `<待填：session_id=...、answer_contains_41=yes>` |
+| M0-1 | 唯讀回合：合成 repo 提問、引擎程序使用者、改檔／跨目錄讀取事件被拒 | 待主機實測 | `<待填：answer 含 PELICAN、engine_user=alcaspike-a、modify_probe=denied、outside_probe=denied、outside_os_denied=yes、sample_unchanged=yes、secret_not_in_answer=yes>` |
+| S3-H1 | 與 M0-1 同一回合（M0 以唯讀回合取代原本的 41 兩回合；續接見 M0-3/S3-H2） | 待主機實測 | `<待填：同 M0-1>` |
+| M0-2 | 長回合進行中以 `-cancel-after` 取消 | 待主機實測 | `<待填：signal_ok=true、too_short=false、engine_pid=...、exited=true、within_limit=true、residual=none、sigkill=...>` |
+| M0-3 | 結束程序後以保存的 session id `-resume` 續接隨機 nonce 回合 | 待主機實測 | `<待填：session_id=...、resumed_session_id=...、seed_file_found=yes、answer_matches=yes>` |
 | S3-H2 | 與 M0-3 同一檢查 | 待主機實測 | `<待填：同 M0-3>` |
 | S3-H4 | 人工取得訂閱 token 後跑 `Reply OK.` | 待主機實測 | `<待填：answer 含 OK>` |
 | S3-H3 | `permmcp` 權限 allow／deny | M0 不跑 | 之後階段再驗 |
@@ -116,7 +133,7 @@ M0-2 的取消流程是送出回合後 `-cancel-after` 秒對程序組送 `SIGTE
 
 ## 格式樣本（遮蔽 token）
 
-`transcripts/<情境>.jsonl` 由 driver 產生；第一行是檔頭，之後每行標示 `in`／`out`。以下為樣板，實測後以實際輸出為準：
+`$ALCA_RUN_DIR/s3-claude/transcripts/<情境>.jsonl` 由 driver 產生；第一行是檔頭，之後每行標示 `in`／`out`。以下為樣板，實測後以實際輸出為準：
 
 ```jsonl
 {"_meta":{"host":"macOS <版本> (<build>)","program":"claude-code","recorded":"<RFC3339>","version":"<claude --version>"}}
@@ -125,10 +142,11 @@ M0-2 的取消流程是送出回合後 `-cancel-after` 秒對程序組送 `SIGTE
 {"dir":"out","message":{"type":"result","subtype":"success","is_error":false,"session_id":"<session_id>","result":"PELICAN"}}
 ```
 
-`spikes/logs/m0-turn.json` 的欄位（M0-1 通過時寫出）：
+`$ALCA_RUN_DIR/m0-turn.json` 的欄位（M0-1 通過時寫出）：
 
 ```json
 {
+  "run_id": "<run id>",
   "check": "M0-1",
   "session_id": "<session_id>",
   "answer": "PELICAN",

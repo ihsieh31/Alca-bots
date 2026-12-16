@@ -11,6 +11,8 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -47,7 +49,16 @@ type runConfig struct {
 	pathEnv        string
 	home           string
 	now            func() time.Time
-	signalGroup    func(asUser string, euid, pgid int, sig syscall.Signal)
+	signalGroup    func(asUser string, euid, pgid int, sig syscall.Signal) error
+	listProcs      func(rootPid int) []procInfo
+}
+
+type procInfo struct {
+	PID  int
+	PPID int
+	PGID int
+	User string
+	Comm string
 }
 
 func main() {
@@ -126,6 +137,9 @@ func runWithConfig(rc runConfig, stdout, stderr io.Writer) int {
 	}
 	if rc.signalGroup == nil {
 		rc.signalGroup = sendSignalToGroup
+	}
+	if rc.listProcs == nil {
+		rc.listProcs = listProcesses
 	}
 	euid := os.Geteuid()
 	if rc.pathEnv == "" {
@@ -211,6 +225,7 @@ func runWithConfig(rc runConfig, stdout, stderr io.Writer) int {
 		return 1
 	}
 	pgid := cmd.Process.Pid
+	rootPid := cmd.Process.Pid
 	_ = stdinR.Close()
 	_ = stdoutW.Close()
 	defer stdinW.Close()
@@ -258,12 +273,85 @@ func runWithConfig(rc runConfig, stdout, stderr io.Writer) int {
 	var giveUpTimerC <-chan time.Time
 	var pollTicker *time.Ticker
 	var pollC <-chan time.Time
+	pollCount := 0
 	sigkillSent := false
 	cancelFinished := false
 	var cancelExitAt time.Time
 	cancelExited := false
 	cancelWithin := false
 	writeFailed := false
+	resultBeforeCancel := false
+	tooShort := false
+	signalOK := false
+	var signalErr error
+	enginePID := 0
+	tracked := make(map[int]struct{})
+	var residualPIDs []int
+	processesChecked := false
+
+	refreshProcesses := func() {
+		if rc.asUser == "" && enginePID == 0 {
+			enginePID = rootPid
+			fmt.Fprintf(stdout, "ENGINE %d %s\n", enginePID, rc.asUser)
+		}
+		if enginePID > 0 {
+			tracked[enginePID] = struct{}{}
+		}
+		procs := rc.listProcs(rootPid)
+		if len(procs) == 0 {
+			return
+		}
+		if enginePID == 0 {
+			if pid, u := detectEnginePID(rootPid, procs, rc.claudePath, rc.asUser); pid > 0 {
+				enginePID = pid
+				if u == "" {
+					u = rc.asUser
+				}
+				fmt.Fprintf(stdout, "ENGINE %d %s\n", pid, oneLine(u))
+			}
+		}
+		for _, pid := range descendantPIDs(rootPid, procs) {
+			tracked[pid] = struct{}{}
+		}
+		if enginePID > 0 {
+			tracked[enginePID] = struct{}{}
+		}
+	}
+
+	computeResidual := func() []int {
+		set := make(map[int]struct{})
+		for pid := range tracked {
+			set[pid] = struct{}{}
+		}
+		if enginePID > 0 {
+			set[enginePID] = struct{}{}
+		}
+		procs := rc.listProcs(rootPid)
+		for _, pid := range descendantPIDs(rootPid, procs) {
+			set[pid] = struct{}{}
+		}
+		if enginePID > 0 {
+			for _, pid := range descendantPIDs(enginePID, procs) {
+				set[pid] = struct{}{}
+			}
+		}
+		for _, p := range procs {
+			if p.PGID == pgid {
+				set[p.PID] = struct{}{}
+			}
+		}
+		var out []int
+		for pid := range set {
+			if pid <= 0 || pid == os.Getpid() {
+				continue
+			}
+			if processAlive(pid) {
+				out = append(out, pid)
+			}
+		}
+		sort.Ints(out)
+		return out
+	}
 
 	stopTimers := func() {
 		if cancelTimer != nil {
@@ -295,8 +383,45 @@ func runWithConfig(rc runConfig, stdout, stderr io.Writer) int {
 		}
 		cancelPrinted = true
 		stopTimers()
-		fmt.Fprintf(stdout, "CANCEL pgid=%d term_s=%.3f sigkill=%t exited=%t within_limit=%t elapsed_s=%.3f\n",
-			pgid, termSentAt.Sub(turnSentAt).Seconds(), sigkillSent, cancelExited, cancelWithin, cancelExitAt.Sub(turnSentAt).Seconds())
+		engineField := "none"
+		if enginePID > 0 {
+			engineField = strconv.Itoa(enginePID)
+		}
+		residualField := "none"
+		if len(residualPIDs) > 0 {
+			parts := make([]string, 0, len(residualPIDs))
+			for _, pid := range residualPIDs {
+				parts = append(parts, strconv.Itoa(pid))
+			}
+			residualField = strings.Join(parts, ",")
+		}
+		descendantField := "none"
+		if len(tracked) > 0 {
+			pids := make([]int, 0, len(tracked))
+			for pid := range tracked {
+				if pid > 0 {
+					pids = append(pids, pid)
+				}
+			}
+			sort.Ints(pids)
+			if len(pids) > 0 {
+				parts := make([]string, 0, len(pids))
+				for _, pid := range pids {
+					parts = append(parts, strconv.Itoa(pid))
+				}
+				descendantField = strings.Join(parts, ",")
+			}
+		}
+		signalErrField := "none"
+		if signalErr != nil {
+			signalErrField = tokenize(signalErr.Error())
+		}
+		exitAt := cancelExitAt
+		if exitAt.IsZero() {
+			exitAt = rc.now()
+		}
+		fmt.Fprintf(stdout, "CANCEL pgid=%d engine_pid=%s term_s=%.3f sigkill=%t exited=%t within_limit=%t elapsed_s=%.3f signal_ok=%t too_short=%t residual=%s descendants=%s signal_error=%s\n",
+			pgid, engineField, termSentAt.Sub(turnSentAt).Seconds(), sigkillSent, cancelExited, cancelWithin, exitAt.Sub(turnSentAt).Seconds(), signalOK, tooShort, residualField, descendantField, signalErrField)
 	}
 
 	sendTurn := func(content string) error {
@@ -344,10 +469,16 @@ func runWithConfig(rc runConfig, stdout, stderr io.Writer) int {
 		}
 
 		if !cancelling && readerClosed && processExited {
+			if cancelArmed && resultBeforeCancel {
+				tooShort = true
+				termSentAt = rc.now()
+				cancelExitAt = rc.now()
+				cancelExited = true
+				cancelWithin = false
+			}
 			break
 		}
 		if cancelling && cancelFinished {
-			printCancel()
 			break
 		}
 
@@ -362,6 +493,10 @@ func runWithConfig(rc runConfig, stdout, stderr io.Writer) int {
 			if !firstEvent {
 				firstEvent = true
 				fmt.Fprintf(stdout, "MEASURE\tS3-M1\tfirst_event_s\t%.3f\ts\n", now.Sub(start).Seconds())
+				if !processesChecked {
+					processesChecked = true
+					refreshProcesses()
+				}
 			}
 			raw := redact(string(line), secrets)
 			if eventsW != nil {
@@ -385,10 +520,8 @@ func runWithConfig(rc runConfig, stdout, stderr io.Writer) int {
 				sessionPrinted = true
 			}
 			if info.Type == "result" && waiting {
-				if cancelTimer != nil {
-					cancelTimer.Stop()
-					cancelTimer = nil
-					cancelTimerC = nil
+				if cancelArmed && !cancelling {
+					resultBeforeCancel = true
 				}
 				waiting = false
 				nextTurn++
@@ -402,12 +535,30 @@ func runWithConfig(rc runConfig, stdout, stderr io.Writer) int {
 		case <-cancelTimerC:
 			cancelTimer = nil
 			cancelTimerC = nil
-			if !waiting || processExited || plan == nil {
+			if plan == nil {
+				continue
+			}
+			if resultBeforeCancel || !waiting || processExited || !groupAlive(pgid) {
+				tooShort = true
+				termSentAt = rc.now()
+				cancelling = true
+				cancelExitAt = rc.now()
+				cancelExited = !groupAlive(pgid)
+				cancelWithin = false
+				refreshProcesses()
+				cancelFinished = true
 				continue
 			}
 			cancelling = true
 			termSentAt = rc.now()
-			rc.signalGroup(rc.asUser, euid, pgid, syscall.SIGTERM)
+			refreshProcesses()
+			if err := rc.signalGroup(rc.asUser, euid, pgid, syscall.SIGTERM); err != nil {
+				signalOK = false
+				signalErr = err
+				fmt.Fprintf(stderr, "driver: send SIGTERM failed: %v\n", err)
+			} else {
+				signalOK = true
+			}
 			killDelay := plan.killAt.Sub(termSentAt)
 			if killDelay < 0 {
 				killDelay = 0
@@ -427,8 +578,15 @@ func runWithConfig(rc runConfig, stdout, stderr io.Writer) int {
 			killTimer = nil
 			killTimerC = nil
 			if groupAlive(pgid) {
-				rc.signalGroup(rc.asUser, euid, pgid, syscall.SIGKILL)
-				sigkillSent = true
+				if err := rc.signalGroup(rc.asUser, euid, pgid, syscall.SIGKILL); err != nil {
+					signalOK = false
+					if signalErr == nil {
+						signalErr = err
+					}
+					fmt.Fprintf(stderr, "driver: send SIGKILL failed: %v\n", err)
+				} else {
+					sigkillSent = true
+				}
 			}
 
 		case <-giveUpTimerC:
@@ -436,13 +594,25 @@ func runWithConfig(rc runConfig, stdout, stderr io.Writer) int {
 			giveUpTimerC = nil
 			cancelExitAt = rc.now()
 			cancelExited = !groupAlive(pgid)
-			cancelWithin = cancelExited
+			cancelWithin = cancelExited && plan.exitedInTime(cancelExitAt)
 			if !cancelExited {
-				rc.signalGroup(rc.asUser, euid, pgid, syscall.SIGKILL)
+				if err := rc.signalGroup(rc.asUser, euid, pgid, syscall.SIGKILL); err != nil {
+					signalOK = false
+					if signalErr == nil {
+						signalErr = err
+					}
+					fmt.Fprintf(stderr, "driver: send SIGKILL failed: %v\n", err)
+				} else {
+					sigkillSent = true
+				}
 			}
 			cancelFinished = true
 
 		case <-pollC:
+			pollCount++
+			if pollCount%5 == 0 {
+				refreshProcesses()
+			}
 			if !groupAlive(pgid) {
 				cancelExitAt = rc.now()
 				cancelExited = true
@@ -457,7 +627,6 @@ func runWithConfig(rc runConfig, stdout, stderr io.Writer) int {
 		}
 
 		if cancelFinished {
-			printCancel()
 			break
 		}
 	}
@@ -465,15 +634,27 @@ func runWithConfig(rc runConfig, stdout, stderr io.Writer) int {
 	stopTimers()
 	_ = stdinW.Close()
 
+	if tooShort && groupAlive(pgid) {
+		_ = rc.signalGroup(rc.asUser, euid, pgid, syscall.SIGKILL)
+	}
 	if writeFailed {
-		rc.signalGroup(rc.asUser, euid, pgid, syscall.SIGKILL)
+		_ = rc.signalGroup(rc.asUser, euid, pgid, syscall.SIGKILL)
 	}
 	if waitCh != nil {
 		select {
 		case err := <-waitCh:
 			processExited = true
 			processErr = err
+			waitCh = nil
 		case <-time.After(2 * time.Second):
+			_ = rc.signalGroup(rc.asUser, euid, pgid, syscall.SIGKILL)
+			select {
+			case err := <-waitCh:
+				processExited = true
+				processErr = err
+				waitCh = nil
+			case <-time.After(500 * time.Millisecond):
+			}
 		}
 	}
 	select {
@@ -486,9 +667,33 @@ func runWithConfig(rc runConfig, stdout, stderr io.Writer) int {
 		}
 	}
 
+	if cancelling || tooShort {
+		residualPIDs = computeResidual()
+		deadline := time.Now().Add(200 * time.Millisecond)
+		for len(residualPIDs) > 0 && time.Now().Before(deadline) {
+			time.Sleep(20 * time.Millisecond)
+			residualPIDs = computeResidual()
+		}
+		printCancel()
+	}
+
+	if tooShort {
+		fmt.Fprintln(stderr, "driver: turn ended before cancel; use a longer prompt")
+		return 1
+	}
 	if cancelling {
 		if !cancelFinished {
 			fmt.Fprintln(stderr, "driver: cancel did not complete")
+			return 1
+		}
+		if !signalOK {
+			fmt.Fprintf(stderr, "driver: cancel signal failed: %v\n", signalErr)
+			return 1
+		}
+		if !cancelExited || !cancelWithin {
+			return 1
+		}
+		if len(residualPIDs) > 0 {
 			return 1
 		}
 		return 0
@@ -521,22 +726,154 @@ func groupAlive(pgid int) bool {
 	return !errors.Is(err, syscall.ESRCH)
 }
 
-func sendSignalToGroup(asUser string, euid, pgid int, sig syscall.Signal) {
+func sendSignalToGroup(asUser string, euid, pgid int, sig syscall.Signal) error {
 	if pgid <= 0 {
-		return
+		return errors.New("invalid process group id")
 	}
 	if asUser == "" || euid == 0 {
-		_ = syscall.Kill(-pgid, sig)
-		return
+		if err := syscall.Kill(-pgid, sig); err != nil {
+			return fmt.Errorf("kill(-%d, %s): %w", pgid, signalName(sig), err)
+		}
+		return nil
 	}
+	var failures []string
 	for _, argv := range buildSudoKillCommands(asUser, pgid, sig) {
 		if len(argv) == 0 {
 			continue
 		}
-		if err := exec.Command(argv[0], argv[1:]...).Run(); err == nil {
-			return
+		out, err := exec.Command(argv[0], argv[1:]...).CombinedOutput()
+		if err == nil {
+			return nil
+		}
+		msg := strings.TrimSpace(string(out))
+		if msg != "" {
+			failures = append(failures, fmt.Sprintf("%s: %v (%s)", strings.Join(argv, " "), err, msg))
+		} else {
+			failures = append(failures, fmt.Sprintf("%s: %v", strings.Join(argv, " "), err))
 		}
 	}
+	return errors.New(strings.Join(failures, "; "))
+}
+
+func tokenize(s string) string {
+	s = oneLine(s)
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "none"
+	}
+	s = strings.ReplaceAll(s, " ", "_")
+	return s
+}
+
+func processAlive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	err := syscall.Kill(pid, 0)
+	if err == nil {
+		return true
+	}
+	return errors.Is(err, syscall.EPERM)
+}
+
+func listProcesses(rootPid int) []procInfo {
+	out, err := exec.Command("ps", "-A", "-ww", "-o", "pid=,ppid=,pgid=,user=,comm=").Output()
+	if err == nil {
+		var procs []procInfo
+		for _, line := range strings.Split(string(out), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) < 4 {
+				continue
+			}
+			pid, err1 := strconv.Atoi(fields[0])
+			ppid, err2 := strconv.Atoi(fields[1])
+			pgid, err3 := strconv.Atoi(fields[2])
+			if err1 != nil || err2 != nil || err3 != nil {
+				continue
+			}
+			comm := ""
+			if len(fields) >= 5 {
+				comm = strings.Join(fields[4:], " ")
+			}
+			procs = append(procs, procInfo{PID: pid, PPID: ppid, PGID: pgid, User: fields[3], Comm: comm})
+		}
+		if len(procs) > 0 {
+			return procs
+		}
+	}
+	// ps 不可用時退回 pgrep -P，至少取得 sudo 的直接子程序。
+	if rootPid <= 0 {
+		return nil
+	}
+	out, err = exec.Command("pgrep", "-P", strconv.Itoa(rootPid)).Output()
+	if err != nil {
+		return nil
+	}
+	var procs []procInfo
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		pid, err := strconv.Atoi(strings.TrimSpace(line))
+		if err != nil || pid <= 0 {
+			continue
+		}
+		procs = append(procs, procInfo{PID: pid, PPID: rootPid, PGID: rootPid})
+	}
+	return procs
+}
+
+func descendantPIDs(rootPid int, procs []procInfo) []int {
+	if rootPid <= 0 || len(procs) == 0 {
+		return nil
+	}
+	children := make(map[int][]int)
+	for _, p := range procs {
+		children[p.PPID] = append(children[p.PPID], p.PID)
+	}
+	var out []int
+	queue := append([]int(nil), children[rootPid]...)
+	seen := map[int]struct{}{rootPid: {}}
+	for len(queue) > 0 {
+		pid := queue[0]
+		queue = queue[1:]
+		if _, ok := seen[pid]; ok {
+			continue
+		}
+		seen[pid] = struct{}{}
+		out = append(out, pid)
+		queue = append(queue, children[pid]...)
+	}
+	sort.Ints(out)
+	return out
+}
+
+func detectEnginePID(rootPid int, procs []procInfo, claudePath, asUser string) (int, string) {
+	if asUser == "" {
+		return rootPid, ""
+	}
+	base := filepath.Base(claudePath)
+	byPID := make(map[int]procInfo, len(procs))
+	for _, p := range procs {
+		byPID[p.PID] = p
+	}
+	// 若 sudo 直接 exec 引擎，rootPid 本身就是引擎程序。
+	if p, ok := byPID[rootPid]; ok && (strings.Contains(p.Comm, base) || p.User == asUser) {
+		return rootPid, p.User
+	}
+	desc := descendantPIDs(rootPid, procs)
+	for _, pid := range desc {
+		if p, ok := byPID[pid]; ok && strings.Contains(p.Comm, base) {
+			return pid, p.User
+		}
+	}
+	for _, pid := range desc {
+		if p, ok := byPID[pid]; ok && p.User == asUser {
+			return pid, p.User
+		}
+	}
+	if len(desc) > 0 {
+		p := byPID[desc[0]]
+		return desc[0], p.User
+	}
+	return 0, ""
 }
 
 func homeForUser(asUser string) string {
@@ -578,15 +915,16 @@ func closeWriter(f *os.File, w *bufio.Writer) {
 }
 
 func detectVersion(claudePath, asUser, home, configDir, pathEnv string) string {
-	direct := buildLaunch(claudePath, "", home, configDir, pathEnv, nil, []string{"--version"})
-	if v := runVersion(direct); v != "" {
-		return v
-	}
 	if asUser != "" {
 		viaUser := buildLaunch(claudePath, asUser, home, configDir, pathEnv, nil, []string{"--version"})
 		if v := runVersion(viaUser); v != "" {
 			return v
 		}
+		return "unknown"
+	}
+	direct := buildLaunch(claudePath, "", home, configDir, pathEnv, nil, []string{"--version"})
+	if v := runVersion(direct); v != "" {
+		return v
 	}
 	return "unknown"
 }
