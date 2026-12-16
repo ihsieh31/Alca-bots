@@ -1,6 +1,6 @@
 import { computed, signal } from '@preact/signals';
 import type { AnchorHTMLAttributes, ComponentChildren, ComponentType, JSX } from 'preact';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { connection, isAdmin, pendingRequestCount, rooms, session, syncErrorText } from '../sync/store';
 import { refreshAll } from '../sync/client';
 import { Button } from '../ui/Button';
@@ -108,10 +108,21 @@ if (typeof history !== 'undefined' && typeof (history.state as HistoryState | nu
   history.replaceState({ ...(history.state ?? {}), alcaIndex: 0 }, '');
 }
 
+if (typeof history !== 'undefined' && 'scrollRestoration' in history) history.scrollRestoration = 'manual';
+
 export const location = signal<Location>(readLocation('none'));
 export const currentRoute = computed(() => location.value.route);
 
+const scrollMemory = new Map<string, number>();
+let restoreOnRender = false;
+
+function rememberScroll(): void {
+  scrollMemory.set(location.peek().path, window.scrollY);
+}
+
 window.addEventListener('popstate', () => {
+  rememberScroll();
+  restoreOnRender = true;
   const previous = location.peek().index;
   const next = currentIndex();
   location.value = readLocation(next < previous ? 'back' : next > previous ? 'forward' : 'none');
@@ -121,6 +132,8 @@ export function navigate(path: string, options: { replace?: boolean } = {}): voi
   const target = path.startsWith('/') ? path : `/${path}`;
   const current = location.peek();
   if (target === current.path && !options.replace) return;
+  rememberScroll();
+  restoreOnRender = false;
   if (options.replace) {
     history.replaceState({ alcaIndex: current.index }, '', target);
     location.value = { ...readLocation('none'), index: current.index };
@@ -128,7 +141,6 @@ export function navigate(path: string, options: { replace?: boolean } = {}): voi
     history.pushState({ alcaIndex: current.index + 1 }, '', target);
     location.value = readLocation('forward');
   }
-  window.scrollTo(0, 0);
 }
 
 export function back(fallback?: string): void {
@@ -137,8 +149,113 @@ export function back(fallback?: string): void {
     return;
   }
   const parent = fallback ?? location.peek().route?.parent ?? '/';
+  rememberScroll();
+  restoreOnRender = true;
   history.replaceState({ alcaIndex: 0 }, '', parent);
   location.value = readLocation('back');
+}
+
+function useScrollRestoration(current: Location): void {
+  useLayoutEffect(() => {
+    const restore = restoreOnRender;
+    restoreOnRender = false;
+    const target = restore ? scrollMemory.get(current.path) ?? 0 : 0;
+    window.scrollTo(0, target);
+    if (target <= 0) return;
+    let frames = 0;
+    let handle = requestAnimationFrame(function settle() {
+      if (Math.abs(window.scrollY - target) > 1 && frames < 10) {
+        window.scrollTo(0, target);
+        frames += 1;
+        handle = requestAnimationFrame(settle);
+      }
+    });
+    return () => cancelAnimationFrame(handle);
+  }, [current.path, current.index]);
+}
+
+export const largeTitleShown = signal(false);
+const largeTitleInstant = signal(false);
+
+/** 頁面內的大標題可見時，標題列的小標題隱藏；捲過大標題後才淡入，畫面上與無障礙樹裡永遠只有一個標題。 */
+export function useLargeTitle<T extends HTMLElement>(): (element: T | null) => void {
+  const [element, setElement] = useState<T | null>(null);
+  useLayoutEffect(() => {
+    if (!element) return;
+    const show = (visible: boolean) => {
+      largeTitleShown.value = visible;
+      if (visible) element.removeAttribute('aria-hidden');
+      else element.setAttribute('aria-hidden', 'true');
+    };
+    largeTitleInstant.value = true;
+    show(element.getBoundingClientRect().bottom > 0);
+    if (typeof IntersectionObserver === 'undefined') {
+      return () => {
+        largeTitleShown.value = false;
+      };
+    }
+    const topbar = document.querySelector('.topbar');
+    const offset = Math.round(topbar?.getBoundingClientRect().height ?? 52);
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        show(entry.isIntersecting);
+      },
+      { rootMargin: `-${offset}px 0px 0px 0px`, threshold: 0 },
+    );
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+      largeTitleShown.value = false;
+    };
+  }, [element]);
+  return setElement;
+}
+
+export type TopbarSlot = ComponentType<{ current: Location }>;
+export const topbarSlots = signal<Record<string, TopbarSlot>>({});
+
+/** 讓功能頁替自己的路由換上標題列內容（例如房間頁的 bot 名稱與執行狀態）。 */
+export function registerTopbar(routeName: string, slot: TopbarSlot): void {
+  if (topbarSlots.peek()[routeName] === slot) return;
+  topbarSlots.value = { ...topbarSlots.peek(), [routeName]: slot };
+}
+
+function isStandalone(): boolean {
+  const nav = navigator as Navigator & { standalone?: boolean };
+  return nav.standalone === true || Boolean(globalThis.matchMedia?.('(display-mode: standalone)').matches);
+}
+
+/** 加入主畫面後沒有瀏覽器的返回手勢，這裡補上從左緣滑動返回，行為與返回鍵一致。 */
+function useEdgeSwipeBack(): void {
+  useEffect(() => {
+    if (!isStandalone()) return;
+    let startX = 0;
+    let startY = 0;
+    let tracking = false;
+    const onStart = (event: TouchEvent) => {
+      const touch = event.touches[0];
+      tracking = event.touches.length === 1 && touch.clientX < 24 && Boolean(location.peek().route?.parent);
+      startX = touch.clientX;
+      startY = touch.clientY;
+    };
+    const onEnd = (event: TouchEvent) => {
+      if (!tracking) return;
+      tracking = false;
+      const touch = event.changedTouches[0];
+      const dx = touch.clientX - startX;
+      const dy = Math.abs(touch.clientY - startY);
+      if (dx > 80 && dy < dx * 0.6) {
+        haptic('toggle');
+        back();
+      }
+    };
+    window.addEventListener('touchstart', onStart, { passive: true });
+    window.addEventListener('touchend', onEnd, { passive: true });
+    return () => {
+      window.removeEventListener('touchstart', onStart);
+      window.removeEventListener('touchend', onEnd);
+    };
+  }, []);
 }
 
 export interface LinkProps {
@@ -264,7 +381,7 @@ function selectTab(tab: TabDef, activeTab: TabKey | undefined) {
 function TabBar({ activeTab }: { activeTab?: TabKey }) {
   const count = pendingRequestCount.value;
   return (
-    <nav class="tabbar" aria-label="主要導覽">
+    <nav class="tabbar" aria-label="頁籤導覽">
       {tabs.map((tab) => {
         const active = tab.key === activeTab;
         const Icon = tab.icon;
@@ -295,7 +412,7 @@ function Sidebar({ current }: { current: Location }) {
   return (
     <aside class="sidebar" aria-label="側欄">
       <div class="sidebar-brand">Alca</div>
-      <nav class="sidebar-nav" aria-label="主要導覽">
+      <nav class="sidebar-nav" aria-label="側欄導覽">
         {tabs.map((tab) => {
           const Icon = tab.icon;
           const active = tab.key === activeTab && current.route?.name !== 'admin';
@@ -361,6 +478,16 @@ function topbarTitle(current: Location): string {
 function TopBar({ current }: { current: Location }) {
   const route = current.route;
   const isDetail = route?.chrome === 'detail' || Boolean(route?.parent);
+  const Slot = route ? topbarSlots.value[route.name] : undefined;
+  const collapsed = !isDetail && largeTitleShown.value;
+  const instant = largeTitleInstant.value;
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    if (!instant) return;
+    // 先讓瀏覽器以「無轉場」套用初始狀態，之後的捲動收合才有動畫。
+    titleRef.current?.getBoundingClientRect();
+    largeTitleInstant.value = false;
+  }, [instant]);
   return (
     <header class={`topbar ${isDetail ? 'is-detail' : ''}`}>
       {isDetail ? (
@@ -368,7 +495,17 @@ function TopBar({ current }: { current: Location }) {
           <IconChevronLeft />
         </button>
       ) : null}
-      <h1 class="topbar-title">{topbarTitle(current)}</h1>
+      {Slot ? (
+        <Slot current={current} />
+      ) : (
+        <h1
+          ref={titleRef}
+          class={`topbar-title ${collapsed ? 'is-collapsed' : ''} ${instant ? 'is-instant' : ''}`}
+          aria-hidden={collapsed ? 'true' : undefined}
+        >
+          {topbarTitle(current)}
+        </h1>
+      )}
     </header>
   );
 }
@@ -385,6 +522,8 @@ export function useSessionRedirect(): void {
 export function AppShell() {
   useSessionRedirect();
   const current = location.value;
+  useScrollRestoration(current);
+  useEdgeSwipeBack();
   const route = current.route;
   const chrome = route?.chrome ?? 'full';
   const state = session.value;

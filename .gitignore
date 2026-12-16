@@ -6,6 +6,7 @@ verify/local/
 server/bin/
 web/node_modules/
 web/dist/
+web/test-results/
 coverage.out
 *.test
 # 鎖定版本的 go.sum 與 go.work.sum 必須提交，不列入忽略。
