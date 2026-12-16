@@ -53,14 +53,28 @@ type Service struct {
 	db      *store.DB
 	users   Users
 	library BotFiles
-	mu      sync.Mutex
+	mu      sync.RWMutex
 	events  *bus.Client
 	unsub   bus.Unsubscribe
 }
 
-// New 建立 Service；New 之後必須呼叫 SubscribeCreated 才會處理 user.created。
+// New 建立 Service；library 可用 SetFiles 在組裝完成後補上。
 func New(db *store.DB, users Users, library BotFiles, events *bus.Client) *Service {
 	return &Service{db: db, users: users, library: library, events: events}
+}
+
+// SetFiles 補上延後綁定的檔案能力。
+func (s *Service) SetFiles(library BotFiles) {
+	s.mu.Lock()
+	s.library = library
+	s.mu.Unlock()
+}
+
+// SetUsers 換掉延後綁定的使用者目錄。
+func (s *Service) SetUsers(users Users) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.users = users
 }
 
 // Migrations 回傳 bots 模組自己的遷移集合。
@@ -113,8 +127,11 @@ func (s *Service) EnsureMain(ctx context.Context, ownerID string) (protocol.Bot,
 	if strings.TrimSpace(ownerID) == "" {
 		return protocol.Bot{}, fmt.Errorf("%w: 缺少擁有者", ErrNotFound)
 	}
-	if err := s.library.EnsureBotFiles(ctx, ownerID, mainBotDir); err != nil {
-		return protocol.Bot{}, fmt.Errorf("bots: 建立主 bot 檔案: %w", err)
+	s.mu.RLock()
+	library := s.library
+	s.mu.RUnlock()
+	if library == nil {
+		return protocol.Bot{}, errors.New("bots: 尚未注入檔案能力")
 	}
 	var created bool
 	var bot protocol.Bot
@@ -137,6 +154,9 @@ func (s *Service) EnsureMain(ctx context.Context, ownerID string) (protocol.Bot,
 	})
 	if err != nil {
 		return protocol.Bot{}, fmt.Errorf("bots: 建立主 bot: %w", err)
+	}
+	if err := library.EnsureBotFiles(ctx, ownerID, bot.ID); err != nil {
+		return protocol.Bot{}, fmt.Errorf("bots: 建立主 bot 檔案: %w", err)
 	}
 	if created {
 		if err := s.publishBotCreated(ctx, bot); err != nil {
@@ -175,7 +195,13 @@ func (s *Service) ReadPersona(ctx context.Context, ownerID, botID string) (strin
 	if _, err := s.Get(ctx, ownerID, botID); err != nil {
 		return "", err
 	}
-	data, err := s.library.ReadBotFile(ctx, ownerID, botID, "persona.md")
+	s.mu.RLock()
+	library := s.library
+	s.mu.RUnlock()
+	if library == nil {
+		return "", errors.New("bots: 尚未注入檔案能力")
+	}
+	data, err := library.ReadBotFile(ctx, ownerID, botID, "persona.md")
 	if isBotFileNotFound(err) {
 		return "", ErrNotFound
 	}
@@ -187,7 +213,13 @@ func (s *Service) ReadPersona(ctx context.Context, ownerID, botID string) (strin
 
 // Recover 依 active 使用者補建漏掉的主 bot。
 func (s *Service) Recover(ctx context.Context) error {
-	users, err := s.users.ActiveUsers(ctx)
+	s.mu.RLock()
+	usersService := s.users
+	s.mu.RUnlock()
+	if usersService == nil {
+		return errors.New("bots: 尚未注入使用者目錄")
+	}
+	users, err := usersService.ActiveUsers(ctx)
 	if err != nil {
 		return fmt.Errorf("bots: 查詢 active 使用者: %w", err)
 	}

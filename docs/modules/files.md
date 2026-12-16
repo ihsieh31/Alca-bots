@@ -17,6 +17,7 @@ file_index(user_id, path, size, mtime, sha256, area[workspace|library_private|li
 ## 提供的操作
 ```go
 EnsureHome(ctx, userID) error                         // 訂閱 user.created 時呼叫
+EnsureBotFiles(ctx, userID, botID) error               // 建立 bot 目錄與預設 persona.md、memory.md；既有內容不覆寫
 Resolve(ctx, userID, logical string) (HostPath, Area, error)
 List(ctx, p Principal, ownerID, path) ([]FileEntry, error)
 Open(ctx, p Principal, ownerID, path) (io.ReadCloser, error)

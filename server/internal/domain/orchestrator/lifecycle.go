@@ -476,11 +476,11 @@ func (l *Lifecycle) publishAttemptEvent(ctx context.Context, ownerID string, eve
 	if err != nil {
 		return fmt.Errorf("orchestrator: 序列化 run.event: %w", err)
 	}
-	envelope, err := bus.NewEvent(bus.RunEvent, []string{ownerID}, payload)
+	RunEventEvent, err := bus.NewEvent(bus.RunEvent, []string{ownerID}, payload)
 	if err != nil {
 		return fmt.Errorf("orchestrator: 建立 run.event: %w", err)
 	}
-	if err := l.events.Publish(ctx, envelope); err != nil {
+	if err := l.events.Publish(ctx, RunEventEvent); err != nil {
 		return fmt.Errorf("orchestrator: 發出 run.event: %w", err)
 	}
 	return nil

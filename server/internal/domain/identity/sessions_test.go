@@ -52,7 +52,7 @@ func newSessionsHarness(t *testing.T) *sessionsHarness {
 		t.Fatalf("訂閱裝置事件: %v", err)
 	}
 	accounts := newFakeAccounts()
-	directory := identity.NewDirectory(db, accounts, busObj.For("identity"))
+	directory := identity.NewDirectory(db, accounts, busObj.For("identity"), nil)
 	sessions := identity.NewSessions(db, directory, busObj.For("identity"))
 	return &sessionsHarness{
 		db:       db,

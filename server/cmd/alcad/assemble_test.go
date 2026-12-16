@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"testing/fstest"
@@ -53,7 +54,7 @@ func (f *fakeAccounts) CreateUser(_ context.Context, name string) (host.UnixUser
 	}
 	for _, dir := range []string{
 		"workspace", "library", "library/private", "library/team",
-		"inbox", "bots", "bots/main", ".alca", ".alca/workspaces",
+		"inbox", "bots", ".alca", ".alca/workspaces",
 	} {
 		if err := os.MkdirAll(filepath.Join(home, filepath.FromSlash(dir)), 0o700); err != nil {
 			return host.UnixUser{}, err
@@ -62,7 +63,6 @@ func (f *fakeAccounts) CreateUser(_ context.Context, name string) (host.UnixUser
 	for path, content := range map[string]string{
 		"library/private/USER.md": "# 使用者偏好\n- 使用繁體中文。\n",
 		"library/team/TEAM.md":    "# 團隊共通資訊\n- 測試團隊。\n",
-		"bots/main/persona.md":    "你是測試用主 bot，請用繁體中文回答。\n",
 	} {
 		if err := os.WriteFile(filepath.Join(home, filepath.FromSlash(path)), []byte(content), 0o600); err != nil {
 			return host.UnixUser{}, err
@@ -72,6 +72,9 @@ func (f *fakeAccounts) CreateUser(_ context.Context, name string) (host.UnixUser
 	f.mu.Lock()
 	if f.users == nil {
 		f.users = make(map[string]host.UnixUser)
+	}
+	if _, ok := f.users[unix.Name]; !ok {
+		unix.UID = 1001 + uint32(len(f.users))
 	}
 	f.users[unix.Name] = unix
 	f.mu.Unlock()
@@ -482,23 +485,13 @@ func TestSQLiteEndToEndReply(t *testing.T) {
 	if err != nil {
 		t.Fatalf("查詢 owner: %v", err)
 	}
-	bot, err := app.botFiles.EnsureMain(ctx, user.ID)
+	bot, err := app.botFiles.Main(ctx, user.ID)
 	if err != nil {
-		t.Fatalf("建立主 bot: %v", err)
+		t.Fatalf("查詢 bootstrap 建立的主 bot: %v", err)
 	}
-	home, err := host.MemberHome(cfg.DataDir, user.Name)
-	if err != nil {
-		t.Fatalf("查詢成員家目錄: %v", err)
-	}
-	personaPath := filepath.Join(home, "bots", bot.ID, "persona.md")
-	if err := os.MkdirAll(filepath.Dir(personaPath), 0o700); err != nil {
-		t.Fatalf("建立 bot 目錄: %v", err)
-	}
-	if err := os.WriteFile(personaPath, []byte("你是端到端測試用主 bot，請用繁體中文回答。\n"), 0o600); err != nil {
-		t.Fatalf("寫入測試用 persona: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(filepath.Dir(personaPath), "memory.md"), []byte(""), 0o600); err != nil {
-		t.Fatalf("寫入測試用 memory: %v", err)
+	persona, err := app.botFiles.ReadPersona(ctx, user.ID, bot.ID)
+	if err != nil || !strings.Contains(persona, "主 bot") {
+		t.Fatalf("bootstrap 回傳時應已有 persona，實際 %q (%v)", persona, err)
 	}
 
 	handler := app.Handler()
@@ -549,6 +542,49 @@ func TestSQLiteEndToEndReply(t *testing.T) {
 	}
 	if runs.Items[0].State != protocol.RunCompleted || runs.Items[0].FinalMessageID == "" {
 		t.Fatalf("run 未送達最終回覆: %+v", runs.Items[0])
+	}
+}
+
+func TestPersonaReadyImmediatelyAfterCreateUser(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cfg := testConfig(t, "persona-ready")
+	app, err := Assemble(ctx, cfg, testDeps(cfg, &recordingLogins{}, &fakeEngine{}))
+	if err != nil {
+		t.Fatalf("Assemble: %v", err)
+	}
+	t.Cleanup(func() { _ = app.Close(context.Background()) })
+
+	bootstrapOwner(t, ctx, app)
+	owner, err := app.directory.Owner(ctx)
+	if err != nil {
+		t.Fatalf("查詢 owner: %v", err)
+	}
+	created, err := app.directory.CreateUser(ctx, protocol.Principal{
+		UserID: owner.ID, Role: "owner", Capabilities: []string{"admin.roles"},
+	}, protocol.UserSpec{
+		ClientID: "persona-ready-member", Name: "member", DisplayName: "成員",
+	})
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+
+	bot, err := app.botFiles.Main(ctx, created.ID)
+	if err != nil {
+		t.Fatalf("查詢新建使用者的主 bot: %v", err)
+	}
+	persona, err := app.botFiles.ReadPersona(ctx, created.ID, bot.ID)
+	if err != nil || !strings.Contains(persona, "主 bot") {
+		t.Fatalf("CreateUser 回傳時應已有 persona，實際 %q (%v)", persona, err)
+	}
+	botDir, err := host.MemberHome(cfg.DataDir, created.Name)
+	if err != nil {
+		t.Fatalf("查詢成員家目錄: %v", err)
+	}
+	for _, name := range []string{"persona.md", "memory.md"} {
+		if _, err := os.Stat(filepath.Join(botDir, "bots", bot.ID, name)); err != nil {
+			t.Errorf("CreateUser 回傳時應已有 %s: %v", name, err)
+		}
 	}
 }
 

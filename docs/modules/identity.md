@@ -7,7 +7,7 @@
 
 - **擁有者**：主機管理者以 `alcad` 的 control socket 呼叫 `bootstrap.create_owner` 建立第一位使用者（role=owner），只能成功一次。
 - **成員**：擁有者或管理員在手機 Web 的「成員」頁呼叫 `CreateUser`，再發開通碼（`/admin/users`、`/admin/users/{id}/invite`）。角色、停用與裝置撤銷也在 M1 就有。
-- **建立帳號的順序**：`CreateUser` 先寫 `state=provisioning` 的使用者列並提交，再呼叫 `host.Accounts.CreateUser`（alca-helper 的 `user.create`，冪等），成功後記下 `unix_uid` 並改成 `active`，發 `user.created`。rpc 的 `name` 是未加前綴的短名稱，OS 帳號 `alca-<name>` 由 helper 組出（[contracts/rpc.md](../contracts/rpc.md#alca-helper)）；identity 不傳 `alca-` 前綴。中途停機時，重啟補查 `provisioning` 的列並重做同一步。`DisableUser` 先標 `disabled`、撤銷所有裝置 session（run token 在 M1 未啟用），再請 helper 停止並停用該成員的 worker 與帳號，發 `user.disabled`。
+- **建立帳號的順序**：`CreateOwner`／`CreateUser` 先寫 `state=provisioning` 的使用者列並提交，再呼叫 `host.Accounts.CreateUser`（alca-helper 的 `user.create`，冪等），成功後記下 `unix_uid` 並改成 `active`，發 `user.created`，最後同步呼叫注入的 `MainBotEnsurer.EnsureMain` 建立主 bot 與它的檔案。函式回傳時，第一個 run 需要的 persona.md 與 memory.md 已由 bots 呼叫 files 建立完成。`user.created` 仍發給其他反應者；重複呼叫一律冪等。rpc 的 `name` 是未加前綴的短名稱，OS 帳號 `alca-<name>` 由 helper 組出（[contracts/rpc.md](../contracts/rpc.md#alca-helper)）；identity 不傳 `alca-` 前綴。中途停機時，重啟補查 `provisioning` 的列並重做同一步。`DisableUser` 先標 `disabled`、撤銷所有裝置 session（run token 在 M1 未啟用），再請 helper 停止並停用該成員的 worker 與帳號，發 `user.disabled`。
 - **裝置 session**：一次性開通碼在同一交易兌換並建立裝置 session；保留服務端驗證值與撤銷、到期狀態。Gateway 在私有 HTTPS 設定同源 cookie，REST 及串流依最新的 session 狀態驗證，再交給各領域處理資源授權。撤銷後串流也關閉。瀏覽器的具體契約見 [Client API](../contracts/client-api.md#m1-的手機-web-契約)。
 - **worker 對應**：coordinator 收到 worker 連線時，以 socket 對端 uid 對照 `users.unix_uid`，只接受 `active` 使用者的 worker。
 - M1 還沒有的：Mac 配對、tsnet 節點綁定、run token（M2，跟 mcp 一起）；M1 的 HTTPS 走 Tailscale Serve 與同源 cookie，不用 tsnet 或 node binding。這些都只是新增資料列與用例，不改上面的表與流程。
@@ -26,6 +26,11 @@ run_tokens(token_hash, run_id, user_id, bot_id, mode[normal|guest|admin_query], 
 
 ## 提供的操作
 ```go
+// 建立帳號完成後同步準備主 bot 的窄介面，由 cmd/alcad 注入 bots.Service
+type MainBotEnsurer interface {
+    EnsureMain(ctx context.Context, ownerID string) (protocol.Bot, error)
+}
+
 // 使用者
 CreateUser(ctx, by Principal, spec UserSpec) (User, error)     // 先記 provisioning，再透過 host.Accounts 建立 alca-<name>
 SetRole(ctx, by Principal, userID, role) error
