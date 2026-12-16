@@ -16,6 +16,18 @@ credentials(id, owner[org|user], user_id, kind, label, vault_ref, status[active|
 `kind`：`claude_sub`、`chatgpt_sub`、`anthropic_api`、`openai_api`、`openrouter_api`、`openai_compatible_api`、`composio`。
 機密本身存在 vault。ChatGPT 訂閱的登入資料存在該成員的 `CODEX_HOME/auth.json`，表中記錄其狀態。
 
+## 依賴注入
+
+credentials 不自行拼接 worker 家目錄或 socket 路徑。`StartSubscriptionLogin` 使用使用方定義並注入的 `WorkerIdentities` 取得完整身分：
+
+```go
+type WorkerIdentities interface {
+	WorkerIdentity(ctx context.Context, userID string) (host.WorkerIdentity, error)
+}
+```
+
+組裝時以 `identity.Directory.GetUser` 取得成員的 `UnixUser`、`UnixUID`，再呼叫唯一的 `host.WorkerIdentityFor(cfg.DataDir, user.ID, user.UnixUser, user.UnixUID)` 產生身分。credentials 會核對 `UserID`、`Name`、`UID` 與本人資料一致，且 `Home` 為絕對路徑；缺少家目錄、欄位不符或查詢失敗時回 `errors.invalid_worker_identity`，不得呼叫 worker 登入或退回 coordinator 猜測路徑。engine 使用同形介面與同一個轉接器。
+
 ## 提供的操作
 ```go
 AddAPIKey(ctx, by Principal, owner Owner, kind, label string, secret []byte) (CredentialID, error)
@@ -66,3 +78,4 @@ M1 只記錄 Claude 訂閱並在 engine 回報 `auth_expired` 時呼叫 `MarkExp
 - 機密不出現在 API 回應、log、引擎設定檔（`auth.json` 除外，屬於成員自己）。
 - 兩種訂閱登入流程可以從手機完成。
 - 憑證過期時使用者在 1 分鐘內收到通知。
+- 訂閱登入使用完整 worker 身分；缺少家目錄或欄位不一致時拒絕，不以空 `Home` 呼叫 `host.Logins`。

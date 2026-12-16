@@ -20,6 +20,7 @@ import (
 )
 
 const testToken = "claude-oauth-token-請勿外洩"
+const testDataRoot = "/opt/alca-data"
 
 type fakeUsers struct {
 	users map[string]protocol.User
@@ -39,6 +40,20 @@ type fakeFlow struct {
 	err       error
 	closed    bool
 	completed string
+}
+
+type fakeIdentities struct {
+	callCount int
+	err       error
+	identity  host.WorkerIdentity
+}
+
+func (f *fakeIdentities) WorkerIdentity(context.Context, string) (host.WorkerIdentity, error) {
+	f.callCount++
+	if f.err != nil {
+		return host.WorkerIdentity{}, f.err
+	}
+	return f.identity, nil
 }
 
 func (f *fakeFlow) URL(context.Context) (string, error) { return f.url, nil }
@@ -75,13 +90,14 @@ func (source testKeySource) Key(context.Context) ([]byte, error) {
 }
 
 type harness struct {
-	service  *credentials.Service
-	db       *store.DB
-	events   *bus.Bus
-	logins   *fakeLogins
-	vault    *vault.Vault
-	secrets  *fakeSecrets
-	users    *fakeUsers
+	service    *credentials.Service
+	db         *store.DB
+	events     *bus.Bus
+	logins     *fakeLogins
+	identities *fakeIdentities
+	vault      *vault.Vault
+	secrets    *fakeSecrets
+	users      *fakeUsers
 }
 
 type fakeSecrets struct {
@@ -126,12 +142,17 @@ func newHarness(t *testing.T) *harness {
 		"usr_other": {ID: "usr_other", State: "active", UnixUser: "bob", UnixUID: 502},
 	}}
 	logins := &fakeLogins{flows: map[string]*fakeFlow{}, identity: map[string]host.WorkerIdentity{}}
+	identity, err := host.WorkerIdentityFor(testDataRoot, "usr_self", "alice", 501)
+	if err != nil {
+		t.Fatalf("建立測試 worker 身分: %v", err)
+	}
+	identities := &fakeIdentities{identity: identity}
 	events := bus.New()
 	t.Cleanup(func() { _ = events.Close(ctx) })
 
-	service := credentials.New(db, users, secrets, logins, events.For("credentials"))
+	service := credentials.New(db, users, secrets, logins, identities, events.For("credentials"))
 	return &harness{
-		service: service, db: db, events: events, logins: logins,
+		service: service, db: db, events: events, logins: logins, identities: identities,
 		vault: createdVault, secrets: secrets, users: users,
 	}
 }
@@ -171,6 +192,14 @@ func TestLoginCompletesIntoVault(t *testing.T) {
 	}
 	if !session.ExpiresAt.After(time.Now().UTC().Add(9 * time.Minute)) {
 		t.Fatalf("登入期限過短: %v", session.ExpiresAt)
+	}
+	identity := h.logins.identity["usr_self"]
+	wantIdentity, err := host.WorkerIdentityFor(testDataRoot, "usr_self", "alice", 501)
+	if err != nil {
+		t.Fatalf("建立預期 worker 身分: %v", err)
+	}
+	if identity != wantIdentity || h.identities.callCount != 1 {
+		t.Fatalf("worker 身分 = %+v，注入呼叫 %d 次，預期 %+v", identity, h.identities.callCount, wantIdentity)
 	}
 	seen := make(chan bus.Event, 8)
 	if _, err := h.events.For("gateway").Subscribe(
@@ -231,6 +260,37 @@ func TestLoginCompletesIntoVault(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("未收到 credential.added")
+	}
+}
+
+func TestStartSubscriptionLoginRejectsIncompleteWorkerIdentity(t *testing.T) {
+	valid, err := host.WorkerIdentityFor(testDataRoot, "usr_self", "alice", 501)
+	if err != nil {
+		t.Fatalf("建立測試 worker 身分: %v", err)
+	}
+	cases := []struct {
+		name     string
+		identity host.WorkerIdentity
+		err      error
+	}{
+		{name: "缺少家目錄", identity: host.WorkerIdentity{UserID: "usr_self", Name: "alice", UID: 501}},
+		{name: "相對家目錄", identity: host.WorkerIdentity{UserID: "usr_self", Name: "alice", Home: "homes/alice", UID: 501}},
+		{name: "不同 uid", identity: host.WorkerIdentity{UserID: "usr_self", Name: "alice", Home: valid.Home, UID: 502}},
+		{name: "不同 unix 名稱", identity: host.WorkerIdentity{UserID: "usr_self", Name: "bob", Home: valid.Home, UID: 501}},
+		{name: "查詢失敗", err: errors.New("identity 暫時不可用")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.identities.identity = tc.identity
+			h.identities.err = tc.err
+			if _, err := h.service.StartSubscriptionLogin(context.Background(), principal("usr_self"), "claude_sub"); err == nil {
+				t.Fatal("應拒絕不完整或失敗的 worker 身分")
+			}
+			if len(h.logins.flows) != 0 {
+				t.Fatal("身分無效時不應呼叫 worker 登入")
+			}
+		})
 	}
 }
 

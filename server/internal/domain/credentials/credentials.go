@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"time"
 
 	"github.com/ihsieh31/alca-bots/server/internal/foundation/bus"
@@ -39,19 +40,29 @@ type Secrets interface {
 	Get(ctx context.Context, ref vault.Ref) (vault.Secret, error)
 }
 
+// WorkerIdentities 提供成員的 worker 身分（含家目錄）。
+// 由使用方在組裝時注入；credentials 不自行拼接家目錄或 socket 路徑。
+type WorkerIdentities interface {
+	WorkerIdentity(ctx context.Context, userID string) (host.WorkerIdentity, error)
+}
+
 // Service 是 credentials 模組的用例入口。
 type Service struct {
-	db      *store.DB
-	users   Users
-	secrets Secrets
-	logins  host.Logins
-	events  *bus.Client
-	flows   *flowRegistry
+	db         *store.DB
+	users      Users
+	secrets    Secrets
+	logins     host.Logins
+	identities WorkerIdentities
+	events     *bus.Client
+	flows      *flowRegistry
 }
 
 // New 建立 credentials 服務；events 必須是綁定 credentials 的 bus client。
-func New(db *store.DB, users Users, secrets Secrets, logins host.Logins, events *bus.Client) *Service {
-	return &Service{db: db, users: users, secrets: secrets, logins: logins, events: events, flows: newFlowRegistry()}
+func New(db *store.DB, users Users, secrets Secrets, logins host.Logins, identities WorkerIdentities, events *bus.Client) *Service {
+	return &Service{
+		db: db, users: users, secrets: secrets, logins: logins,
+		identities: identities, events: events, flows: newFlowRegistry(),
+	}
 }
 
 // Migrations 回傳 credentials 模組自己的 migration set。
@@ -68,15 +79,15 @@ func (s *Service) StartSubscriptionLogin(ctx context.Context, by protocol.Princi
 	if kind != kindClaudeSub {
 		return protocol.LoginSession{}, invalidRequest("kind", "M1 只支援 claude_sub 訂閱登入")
 	}
-	if user.State != "active" || user.UnixUser == "" {
+	if user.State != "active" || user.UnixUser == "" || user.UnixUID == 0 {
 		return protocol.LoginSession{}, &protocol.Error{Code: "worker_unavailable", MessageKey: "errors.worker_unavailable"}
 	}
 
-	flow, err := s.logins.StartLogin(ctx, host.WorkerIdentity{
-		UserID: user.ID,
-		Name:   user.UnixUser,
-		UID:    user.UnixUID,
-	}, kind)
+	identity, err := s.workerIdentity(ctx, user)
+	if err != nil {
+		return protocol.LoginSession{}, err
+	}
+	flow, err := s.logins.StartLogin(ctx, identity, kind)
 	if err != nil {
 		return protocol.LoginSession{}, &protocol.Error{Code: "worker_unavailable", MessageKey: "errors.worker_unavailable"}
 	}
@@ -111,6 +122,29 @@ func (s *Service) StartSubscriptionLogin(ctx context.Context, by protocol.Princi
 	}
 	s.trackFlow(id, flow)
 	return session, nil
+}
+
+func (s *Service) workerIdentity(ctx context.Context, user protocol.User) (host.WorkerIdentity, error) {
+	if s.identities == nil {
+		return host.WorkerIdentity{}, invalidWorkerIdentity()
+	}
+	identity, err := s.identities.WorkerIdentity(ctx, user.ID)
+	if err != nil {
+		var protoErr *protocol.Error
+		if errors.As(err, &protoErr) && protoErr != nil {
+			return host.WorkerIdentity{}, protoErr
+		}
+		return host.WorkerIdentity{}, invalidWorkerIdentity()
+	}
+	if identity.UserID != user.ID || identity.Name != user.UnixUser || identity.Home == "" ||
+		!filepath.IsAbs(identity.Home) || identity.UID == 0 || identity.UID != user.UnixUID {
+		return host.WorkerIdentity{}, invalidWorkerIdentity()
+	}
+	return identity, nil
+}
+
+func invalidWorkerIdentity() error {
+	return &protocol.Error{Code: "invalid_request", MessageKey: "errors.invalid_worker_identity"}
 }
 
 // List 回傳本人的憑證中繼資料；管理員也不能讀別人的私人憑證。
