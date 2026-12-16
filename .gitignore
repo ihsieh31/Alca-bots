@@ -1,0 +1,5 @@
+spikes/bin/
+spikes/logs/
+spikes/**/secrets/
+verify/local/
+*.log
