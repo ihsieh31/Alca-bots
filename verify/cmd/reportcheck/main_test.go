@@ -173,3 +173,46 @@ func TestRunResolvesRepoRelativePathFromVerifyDir(t *testing.T) {
 		t.Errorf("expected PASS for resolved path: %s", out.String())
 	}
 }
+
+func TestRunAcceptsValidM1Report(t *testing.T) {
+	dir := t.TempDir()
+	writeReport(t, dir, validName, "valid-m1-report.md")
+	var out bytes.Buffer
+	if code := run([]string{dir}, &out); code != 0 {
+		t.Fatalf("run() = %d, want 0; output:\n%s", code, out.String())
+	}
+	if !strings.Contains(out.String(), "PASS") {
+		t.Errorf("output should report PASS: %s", out.String())
+	}
+}
+
+func TestRunRequirePassRejectsNotRun(t *testing.T) {
+	dir := t.TempDir()
+	source := t.TempDir()
+	writeReport(t, source, validName, "valid-m1-report.md")
+	content, err := os.ReadFile(filepath.Join(source, validName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	injected := strings.Replace(string(content), "## U5 第二週仍使用\n- 步驟:", "## U5 第二週仍使用\n- 步驟:", 1)
+	idx := strings.LastIndex(injected, "- 狀態: PASS")
+	if idx < 0 {
+		t.Fatal("no PASS status found")
+	}
+	injected = injected[:idx] + strings.Replace(injected[idx:], "- 狀態: PASS", "- 狀態: 未執行", 1)
+	idx = strings.LastIndex(injected, "- 原因: passed")
+	if idx < 0 {
+		t.Fatal("no passed reason found")
+	}
+	injected = injected[:idx] + strings.Replace(injected[idx:], "- 原因: passed", "- 原因: needs-host", 1)
+	if err := os.WriteFile(filepath.Join(dir, validName), []byte(injected), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if code := run([]string{dir, "-require-pass"}, &out); code != 1 {
+		t.Fatalf("run(-require-pass) = %d, want 1; output:\n%s", code, out.String())
+	}
+	if !strings.Contains(out.String(), "案例未全 PASS") {
+		t.Errorf("output should explain require-pass failure: %s", out.String())
+	}
+}

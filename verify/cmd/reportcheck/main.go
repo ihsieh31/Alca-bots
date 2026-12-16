@@ -21,9 +21,10 @@ func main() {
 }
 
 func run(args []string, stdout io.Writer) int {
-	paths := args
-	if len(paths) == 0 {
-		paths = []string{"verify/reports"}
+	paths, requirePass, err := parseFlags(args)
+	if err != nil {
+		fmt.Fprintf(stdout, "FAIL\t%s\n", err)
+		return 1
 	}
 	failed := false
 	for _, raw := range paths {
@@ -44,7 +45,7 @@ func run(args []string, stdout io.Writer) int {
 			continue
 		}
 		if !info.IsDir() {
-			if !checkDirectFile(resolved, stdout) {
+			if !checkDirectFile(resolved, stdout, requirePass) {
 				failed = true
 			}
 			continue
@@ -81,7 +82,11 @@ func run(args []string, stdout io.Writer) int {
 				return nil
 			}
 			reportCount++
-			if !checkFile(path, stdout) {
+			passed, allPass := checkFile(path, stdout)
+			if !passed {
+				pathFailed = true
+			} else if requirePass && !allPass {
+				fmt.Fprintf(stdout, "FAIL\t%s\t 文法通過但案例未全 PASS\n", path)
 				pathFailed = true
 			}
 			return nil
@@ -103,7 +108,7 @@ func run(args []string, stdout io.Writer) int {
 	return 0
 }
 
-func checkDirectFile(path string, stdout io.Writer) bool {
+func checkDirectFile(path string, stdout io.Writer, requirePass bool) bool {
 	name := filepath.Base(path)
 	if name == ".gitkeep" {
 		return true
@@ -112,25 +117,87 @@ func checkDirectFile(path string, stdout io.Writer) bool {
 		fmt.Fprintf(stdout, "FAIL\t%s\t檔名必須為 <run id>-<短 commit>.md 或 .gitkeep\n", path)
 		return false
 	}
-	return checkFile(path, stdout)
+	passed, allPass := checkFile(path, stdout)
+	if !passed {
+		return false
+	}
+	if requirePass && !allPass {
+		fmt.Fprintf(stdout, "FAIL\t%s\t 文法通過但案例未全 PASS\n", path)
+		return false
+	}
+	return true
 }
 
-func checkFile(path string, stdout io.Writer) bool {
+func parseFlags(args []string) ([]string, bool, error) {
+	var paths []string
+	requirePass := false
+	for _, arg := range args {
+		switch arg {
+		case "-require-pass", "--require-pass":
+			requirePass = true
+		default:
+			if strings.HasPrefix(arg, "-") {
+				return nil, false, fmt.Errorf("未知參數：%s", arg)
+			}
+			paths = append(paths, arg)
+		}
+	}
+	if len(paths) == 0 {
+		paths = []string{"verify/reports"}
+	}
+	return paths, requirePass, nil
+}
+
+func checkFile(path string, stdout io.Writer) (bool, bool) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		fmt.Fprintf(stdout, "FAIL\t%s\t無法讀取：%v\n", path, err)
-		return false
+		return false, false
 	}
-	problems := report.Check(string(data))
+	content := string(data)
+	problems := report.Check(content)
 	if len(problems) == 0 {
 		fmt.Fprintf(stdout, "PASS\t%s\n", path)
-		return true
+		return true, allCasesPass(content)
 	}
 	fmt.Fprintf(stdout, "FAIL\t%s\n", path)
 	for _, problem := range problems {
 		fmt.Fprintf(stdout, "  - %s\n", problem)
 	}
-	return false
+	return false, false
+}
+
+func allCasesPass(content string) bool {
+	cases := report.Cases
+	if strings.HasPrefix(strings.TrimSpace(content), report.M1Title) {
+		cases = report.M1Cases
+	}
+	seen := make(map[string]bool, len(cases))
+	status := make(map[string]string, len(cases))
+	var current string
+	for _, line := range strings.Split(content, "\n") {
+		if strings.HasPrefix(line, "## ") {
+			fields := strings.Fields(line)
+			if len(fields) >= 2 {
+				current = fields[1]
+				for _, expected := range cases {
+					if expected.ID == current {
+						seen[current] = true
+					}
+				}
+			}
+			continue
+		}
+		if strings.HasPrefix(line, "- 狀態: ") {
+			status[current] = strings.TrimPrefix(line, "- 狀態: ")
+		}
+	}
+	for _, expected := range cases {
+		if !seen[expected.ID] || status[expected.ID] != report.StatusPass {
+			return false
+		}
+	}
+	return true
 }
 
 // resolvePath 先依目前目錄解析；找不到時再依上一層目錄解析。

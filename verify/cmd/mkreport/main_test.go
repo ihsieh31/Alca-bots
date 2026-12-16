@@ -165,3 +165,59 @@ func TestRunMissingResultsFileFails(t *testing.T) {
 		t.Fatal("run() with missing results file should fail")
 	}
 }
+
+func TestRunM1StageUsesM1Schema(t *testing.T) {
+	dir := t.TempDir()
+	env := writeFile(t, dir, "meta.env", strings.Join([]string{
+		"commit=e24f9fd",
+		"device=Mac14,2",
+		"os=macOS 26.6.2 (arm64)",
+		"programs=engine 2.1.9 (Claude Code) build OK",
+		"time=2026-12-17T12:00:00Z",
+	}, "\n"))
+	results := writeFile(t, dir, "results.log", strings.Join([]string{
+		"RESULT\tR1\tINFO\tneeds-host: 缺少真 iPhone",
+		"MEASURE\tR1\tack_ms\t180\tms",
+		"RESULT\tR2\tPASS\tok",
+	}, "\n"))
+
+	var stdout bytes.Buffer
+	if err := run([]string{"-env", env, "-results", results, "-stage", "M1"}, &stdout); err != nil {
+		t.Fatalf("run(-stage M1) error: %v", err)
+	}
+	text := stdout.String()
+	if !strings.Contains(text, "# M1 主機驗證報告") {
+		t.Fatalf("M1 stage did not use M1 schema:\n%s", text)
+	}
+	for _, want := range []string{
+		"## R1 連發兩則", "## U5 第二週仍使用",
+		"- 狀態: 未執行", "- 原因: needs-host", "- 量測: ack_ms=180 ms",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("M1 report missing %q:\n%s", want, text)
+		}
+	}
+	if problems := report.Check(text); len(problems) != 0 {
+		t.Fatalf("generated M1 report failed Check: %v\n%s", problems, text)
+	}
+	if strings.Contains(text, "- 原因: pending_check") {
+		t.Errorf("M1 report must not use M0 pending_check reason:\n%s", text)
+	}
+}
+
+func TestRunDefaultStageStillM0(t *testing.T) {
+	dir := t.TempDir()
+	env := writeFile(t, dir, "meta.env", "commit=e24f9fd\ndevice=Mac14,2\nos=macOS 26.6.2 (arm64)\nprograms=engine 2.1.9 build OK\ntime=2026-12-17T12:00:00Z\n")
+	results := writeFile(t, dir, "results.log", "RESULT\tM0-1\tPASS\tok\n")
+	var stdout bytes.Buffer
+	if err := run([]string{"-env", env, "-results", results}, &stdout); err != nil {
+		t.Fatalf("run() error: %v", err)
+	}
+	if !strings.Contains(stdout.String(), "# M0 主機驗證報告") {
+		t.Errorf("default stage should produce M0 report:\n%s", stdout.String())
+	}
+	var bogus bytes.Buffer
+	if err := run([]string{"-env", env, "-results", results, "-stage", "M2"}, &bogus); err == nil {
+		t.Fatal("run(-stage M2) should fail")
+	}
+}
