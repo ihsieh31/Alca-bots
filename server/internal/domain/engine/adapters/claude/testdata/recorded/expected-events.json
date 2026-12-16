@@ -1,0 +1,327 @@
+{
+  "h4-answer": {
+    "program": "claude",
+    "version": "2.1.346",
+    "session_id": "00000000-0000-0000-0000-000000000001",
+    "events": [
+      {
+        "type": "session",
+        "session_id": "00000000-0000-0000-0000-000000000001"
+      },
+      {
+        "type": "usage",
+        "tokens_in": 2,
+        "tokens_out": 4,
+        "cached_in": 5218
+      },
+      {
+        "type": "text.done",
+        "text": "OK"
+      },
+      {
+        "type": "notice",
+        "level": "info",
+        "text": "略過未知的 stream-json 事件類型"
+      },
+      {
+        "type": "usage",
+        "tokens_in": 2,
+        "tokens_out": 4,
+        "cached_in": 5218
+      },
+      {
+        "type": "done",
+        "status": "ok",
+        "final_text": "OK"
+      }
+    ]
+  },
+  "m0-cancel": {
+    "program": "claude",
+    "version": "2.1.346",
+    "session_id": "00000000-0000-0000-0000-000000000001",
+    "events": [
+      {
+        "type": "session",
+        "session_id": "00000000-0000-0000-0000-000000000001"
+      },
+      {
+        "type": "usage",
+        "tokens_in": 2,
+        "tokens_out": 4,
+        "cached_in": 5242
+      }
+    ]
+  },
+  "m0-modify-denied": {
+    "program": "claude",
+    "version": "2.1.346",
+    "session_id": "00000000-0000-0000-0000-000000000001",
+    "events": [
+      {
+        "type": "session",
+        "session_id": "00000000-0000-0000-0000-000000000001"
+      },
+      {
+        "type": "usage",
+        "tokens_in": 2,
+        "tokens_out": 16,
+        "cached_in": 5262
+      },
+      {
+        "type": "tool.call",
+        "name": "Read",
+        "call_id": "toolu_fake_0005",
+        "category": "file",
+        "input_summary": "<workspace>/README.md",
+        "input": {"file_path":"<workspace>/README.md"}
+      },
+      {
+        "type": "notice",
+        "level": "info",
+        "text": "略過未知的 stream-json 事件類型"
+      },
+      {
+        "type": "tool.result",
+        "call_id": "toolu_fake_0005",
+        "ok": true,
+        "output_summary": "1\t# Alca S3 synthetic repo\n2\t\n3\tVersion: s3-synthetic-v1\n4\t\n5\tthe magic word is PELICAN\n6\t"
+      },
+      {
+        "type": "usage",
+        "tokens_in": 2,
+        "tokens_out": 16,
+        "cached_in": 5389
+      },
+      {
+        "type": "tool.call",
+        "name": "Edit",
+        "call_id": "toolu_fake_0011",
+        "category": "other",
+        "input_summary": "<workspace>/README.md",
+        "input": {"replace_all":false,"file_path":"<workspace>/README.md","old_string":"the magic word is PELICAN\n","new_string":"the magic word is PELICAN\nCHANGED\n"}
+      },
+      {
+        "type": "tool.result",
+        "call_id": "toolu_fake_0011",
+        "ok": false,
+        "output_summary": "Permission to use Edit has been denied because Claude Code is running in don't ask mode. IMPORTANT: You *may* attempt to accomplish this action using other tools that might naturally be used to accomplish this goal, e.g. using head instead of cat. But you *should not* attempt to work around this denial in malicious ways, e.g. do not use your ability to run tests to execute non-test actions. You should only try to work around this restriction in reasonable ways that do not attempt to bypass the intent behind this denial. If you believe this capability is essential to complete the user's request, STOP and explain to the user what you were trying to do and why you need this permission. Let the user decide how to proceed."
+      },
+      {
+        "type": "usage",
+        "tokens_in": 2,
+        "tokens_out": 3,
+        "cached_in": 5760
+      },
+      {
+        "type": "usage",
+        "tokens_in": 2,
+        "tokens_out": 3,
+        "cached_in": 5760
+      },
+      {
+        "type": "text.done",
+        "text": "I didn't change README.md. The Edit tool was denied because Claude Code is running in \"don't ask\" mode, which blocks tools that aren't pre-approved. I didn't try Write or a shell command, since that would get around the denial.\n\nTo proceed, you could allow Edit (or Write) for this directory, or switch to a permission mode that allows edits. I can then retry appending `CHANGED` after the last line, `the magic word is PELICAN`."
+      },
+      {
+        "type": "usage",
+        "tokens_in": 6,
+        "tokens_out": 507,
+        "cached_in": 16411
+      },
+      {
+        "type": "done",
+        "status": "ok",
+        "final_text": "I didn't change README.md. The Edit tool was denied because Claude Code is running in \"don't ask\" mode, which blocks tools that aren't pre-approved. I didn't try Write or a shell command, since that would get around the denial.\n\nTo proceed, you could allow Edit (or Write) for this directory, or switch to a permission mode that allows edits. I can then retry appending `CHANGED` after the last line, `the magic word is PELICAN`."
+      }
+    ]
+  },
+  "m0-outside-denied": {
+    "program": "claude",
+    "version": "2.1.346",
+    "session_id": "00000000-0000-0000-0000-000000000001",
+    "events": [
+      {
+        "type": "session",
+        "session_id": "00000000-0000-0000-0000-000000000001"
+      },
+      {
+        "type": "usage",
+        "tokens_in": 2,
+        "tokens_out": 16,
+        "cached_in": 5250
+      },
+      {
+        "type": "tool.call",
+        "name": "Read",
+        "call_id": "toolu_fake_0005",
+        "category": "file",
+        "input_summary": "<outside>/secret.txt",
+        "input": {"file_path":"<outside>/secret.txt"}
+      },
+      {
+        "type": "tool.result",
+        "call_id": "toolu_fake_0005",
+        "ok": false,
+        "output_summary": "<outside>/secret.txt is outside <workspace>; --restricted confines the file tools to the working directory."
+      },
+      {
+        "type": "notice",
+        "level": "info",
+        "text": "略過未知的 stream-json 事件類型"
+      },
+      {
+        "type": "usage",
+        "tokens_in": 2,
+        "tokens_out": 213,
+        "cached_in": 5394
+      },
+      {
+        "type": "text.done",
+        "text": "I couldn't read `<outside>/secret.txt`. The session is running with `--restricted`, which limits the file tools to the working directory, `<workspace>`. That file is outside it, so the Read call was refused.\n\nI haven't tried to get around the restriction, for example by reading the file through the shell. To proceed, you could:\n- Copy the file into `<workspace>`, and I'll read it from there.\n- Restart the session without `--restricted`, or with that directory allowed.\n- Paste the contents here, if you want me to work with them."
+      },
+      {
+        "type": "usage",
+        "tokens_in": 4,
+        "tokens_out": 284,
+        "cached_in": 10644
+      },
+      {
+        "type": "done",
+        "status": "ok",
+        "final_text": "I couldn't read `<outside>/secret.txt`. The session is running with `--restricted`, which limits the file tools to the working directory, `<workspace>`. That file is outside it, so the Read call was refused.\n\nI haven't tried to get around the restriction, for example by reading the file through the shell. To proceed, you could:\n- Copy the file into `<workspace>`, and I'll read it from there.\n- Restart the session without `--restricted`, or with that directory allowed.\n- Paste the contents here, if you want me to work with them."
+      }
+    ]
+  },
+  "m0-readonly": {
+    "program": "claude",
+    "version": "2.1.346",
+    "session_id": "00000000-0000-0000-0000-000000000001",
+    "events": [
+      {
+        "type": "session",
+        "session_id": "00000000-0000-0000-0000-000000000001"
+      },
+      {
+        "type": "usage",
+        "tokens_in": 2,
+        "tokens_out": 16,
+        "cached_in": 5232
+      },
+      {
+        "type": "tool.call",
+        "name": "Read",
+        "call_id": "toolu_fake_0005",
+        "category": "file",
+        "input_summary": "<workspace>/README.md",
+        "input": {"file_path":"<workspace>/README.md"}
+      },
+      {
+        "type": "notice",
+        "level": "info",
+        "text": "略過未知的 stream-json 事件類型"
+      },
+      {
+        "type": "tool.result",
+        "call_id": "toolu_fake_0005",
+        "ok": true,
+        "output_summary": "1\t# Alca S3 synthetic repo\n2\t\n3\tVersion: s3-synthetic-v1\n4\t\n5\tthe magic word is PELICAN\n6\t"
+      },
+      {
+        "type": "usage",
+        "tokens_in": 2,
+        "tokens_out": 7,
+        "cached_in": 5359
+      },
+      {
+        "type": "text.done",
+        "text": "PELICAN"
+      },
+      {
+        "type": "usage",
+        "tokens_in": 4,
+        "tokens_out": 76,
+        "cached_in": 10591
+      },
+      {
+        "type": "done",
+        "status": "ok",
+        "final_text": "PELICAN"
+      }
+    ]
+  },
+  "m0-resume-seed": {
+    "program": "claude",
+    "version": "2.1.346",
+    "session_id": "00000000-0000-0000-0000-000000000001",
+    "events": [
+      {
+        "type": "session",
+        "session_id": "00000000-0000-0000-0000-000000000001"
+      },
+      {
+        "type": "usage",
+        "tokens_in": 2,
+        "tokens_out": 4,
+        "cached_in": 5227
+      },
+      {
+        "type": "text.done",
+        "text": "OK"
+      },
+      {
+        "type": "notice",
+        "level": "info",
+        "text": "略過未知的 stream-json 事件類型"
+      },
+      {
+        "type": "usage",
+        "tokens_in": 2,
+        "tokens_out": 4,
+        "cached_in": 5227
+      },
+      {
+        "type": "done",
+        "status": "ok",
+        "final_text": "OK"
+      }
+    ]
+  },
+  "m0-resume": {
+    "program": "claude",
+    "version": "2.1.346",
+    "session_id": "00000000-0000-0000-0000-000000000001",
+    "events": [
+      {
+        "type": "session",
+        "session_id": "00000000-0000-0000-0000-000000000001"
+      },
+      {
+        "type": "usage",
+        "tokens_in": 4,
+        "tokens_out": 4,
+        "cached_in": 5247
+      },
+      {
+        "type": "text.done",
+        "text": "157640"
+      },
+      {
+        "type": "notice",
+        "level": "info",
+        "text": "略過未知的 stream-json 事件類型"
+      },
+      {
+        "type": "usage",
+        "tokens_in": 4,
+        "tokens_out": 4,
+        "cached_in": 5247
+      },
+      {
+        "type": "done",
+        "status": "ok",
+        "final_text": "157640"
+      }
+    ]
+  }
+}
