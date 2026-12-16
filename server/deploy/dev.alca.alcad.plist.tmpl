@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- 安裝時把 {{ALCA_ROOT}}、{{ALCA_DATA}}、{{SERVICE_UID}}、{{ADMIN_GID}} 換成實際值，
+     安裝到 /Library/LaunchDaemons/dev.alca.alcad.plist。coordinator 以 _alca 執行。 -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>dev.alca.alcad</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>{{ALCA_ROOT}}/bin/alcad</string>
+		<string>serve</string>
+		<string>-config</string>
+		<string>{{ALCA_ROOT}}/alca.toml</string>
+	</array>
+	<key>UserName</key>
+	<string>_alca</string>
+	<key>GroupName</key>
+	<string>_alca</string>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ProcessType</key>
+	<string>Background</string>
+	<key>StandardOutPath</key>
+	<string>{{ALCA_DATA}}/logs/alcad.log</string>
+	<key>StandardErrorPath</key>
+	<string>{{ALCA_DATA}}/logs/alcad.err.log</string>
+</dict>
+</plist>
