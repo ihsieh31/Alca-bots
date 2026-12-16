@@ -5,6 +5,7 @@ import { connection, isAdmin, pendingRequestCount, rooms, session, syncErrorText
 import { refreshAll } from '../sync/client';
 import { Button } from '../ui/Button';
 import { haptic } from '../ui/haptics';
+import { ConfirmHost } from '../ui/Confirm';
 import { ConnectionBanner, EmptyState, Skeleton } from '../ui/Status';
 
 export type RouteParams = Record<string, string>;
@@ -23,13 +24,8 @@ export interface RouteDef {
   load: () => Promise<{ default: PageComponent }>;
 }
 
-function placeholder(title: string, detail: string): () => Promise<{ default: PageComponent }> {
-  const Page: PageComponent = () => <EmptyState icon={<IconSpark />} title={title} detail={detail} />;
-  return () => Promise.resolve({ default: Page });
-}
-
 export const routes: RouteDef[] = [
-  { name: 'chat', pattern: '/', title: '對話', tab: 'chat', load: placeholder('還沒有對話', '對話功能即將上線。') },
+  { name: 'chat', pattern: '/', title: '對話', tab: 'chat', load: () => import('../features/chat/Page') },
   {
     name: 'room',
     pattern: '/rooms/:id',
@@ -37,11 +33,11 @@ export const routes: RouteDef[] = [
     tab: 'chat',
     parent: '/',
     chrome: 'detail',
-    load: placeholder('對話即將上線', '房間內容會在這裡顯示。'),
+    load: () => import('../features/chat/Page'),
   },
-  { name: 'inbox', pattern: '/inbox', title: '收件匣', tab: 'inbox', load: placeholder('收件匣是空的', '需要你決定的請求會出現在這裡。') },
-  { name: 'files', pattern: '/files', title: '檔案', tab: 'files', load: placeholder('還沒有檔案', '上傳的檔案與交付會出現在這裡。') },
-  { name: 'me', pattern: '/me', title: '我', tab: 'me', load: placeholder('個人設定即將上線', '裝置、憑證與用量會在這裡管理。') },
+  { name: 'inbox', pattern: '/inbox', title: '收件匣', tab: 'inbox', load: () => import('../features/inbox/Page') },
+  { name: 'files', pattern: '/files', title: '檔案', tab: 'files', load: () => import('../features/files/Page') },
+  { name: 'me', pattern: '/me', title: '我', tab: 'me', load: () => import('../features/me/Page') },
   {
     name: 'admin',
     pattern: '/admin',
@@ -50,9 +46,9 @@ export const routes: RouteDef[] = [
     parent: '/me',
     admin: true,
     chrome: 'detail',
-    load: placeholder('成員管理即將上線', '擁有者與管理員可以在這裡管理成員與政策。'),
+    load: () => import('../features/admin/Page'),
   },
-  { name: 'pair', pattern: '/pair', title: '配對裝置', public: true, chrome: 'bare', load: placeholder('配對即將上線', '請向管理員索取開通碼。') },
+  { name: 'pair', pattern: '/pair', title: '配對裝置', public: true, chrome: 'bare', load: () => import('../features/pair/Page') },
 ];
 
 export interface Location {
@@ -353,6 +349,15 @@ function Sidebar({ current }: { current: Location }) {
   );
 }
 
+function topbarTitle(current: Location): string {
+  const route = current.route;
+  if (route?.name === 'room') {
+    const room = rooms.value.find((item) => item.id === current.params.id);
+    return room?.title || route.title;
+  }
+  return route?.title ?? 'Alca';
+}
+
 function TopBar({ current }: { current: Location }) {
   const route = current.route;
   const isDetail = route?.chrome === 'detail' || Boolean(route?.parent);
@@ -363,7 +368,7 @@ function TopBar({ current }: { current: Location }) {
           <IconChevronLeft />
         </button>
       ) : null}
-      <h1 class="topbar-title">{route?.title ?? 'Alca'}</h1>
+      <h1 class="topbar-title">{topbarTitle(current)}</h1>
     </header>
   );
 }
@@ -417,6 +422,7 @@ export function AppShell() {
         <div key={current.path} class={`page page-${current.direction}`}>
           <RouteView current={current} />
         </div>
+        <ConfirmHost />
       </main>
     );
   }
@@ -439,6 +445,7 @@ export function AppShell() {
         </main>
         {chrome === 'full' ? <TabBar activeTab={route?.tab} /> : null}
       </div>
+      <ConfirmHost />
     </div>
   );
 }
