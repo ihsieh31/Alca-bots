@@ -1,16 +1,18 @@
 # 主機驗證報告（verify）
 
-`verify/` 是 M0 的報告工具，與 `spikes/` 分開的獨立 Go module（`github.com/ihsieh31/alca-bots/verify`，只用標準函式庫）。根目錄執行 `make verify-host` 會呼叫 `verify/verify-host.sh`，跑 M0 檢查、保存原始輸出、產生清理摘要並檢查報告。
+`verify/` 是 M0/M1 的主機驗證工具，與 `spikes/` 分開的獨立 Go module（`github.com/ihsieh31/alca-bots/verify`，只用標準函式庫）。根目錄執行 `make verify-host` 會呼叫 `verify/verify-host.sh`。腳本預設讀 `docs/STAGES.md` 的「目前階段」，也可用 `--stage M0|M1` 指定；它會保存原始輸出、產生清理摘要並檢查報告。M0 路徑維持原本四項檢查；M1 路徑加入前置檢查與產品的 `server/hosttests`，不會執行 `sudo`、帳號登入、`tailscale serve` 或代測 iPhone。
 
 ## 指令
 
 ```bash
-make verify-host     # 跑 M0 檢查並產生 verify/reports/<run id>-<短 commit>.md
-make test            # go -C spikes test ./... 與 go -C verify test ./...
+make verify-host     # 依目前階段檢查並產生 verify/reports/<run id>-<短 commit>.md
+make test            # go -C spikes test ./... 與 go -C spikes test github.com/ihsieh31/alca-bots/verify/...
 make report-check    # 檢查 verify/reports/ 下所有報告
 ```
 
 `verify/reports/` 只放清理過的摘要，會進版控，目錄內只允許 `<run id>-<短 commit>.md` 與 `.gitkeep`。原始輸出、trace、引擎資訊與人工說明寫到 `verify/local/<run id>/`，已列入 `.gitignore`。
+
+`verify-host.sh --stage M1 --require-pass` 遇到任何「未執行」案例（包括 needs-host）就以非 0 結束。工作樹有未提交修改時，本機 log 記 `dirty tree`；公開報告的 Commit 仍是目前 HEAD，但不能據此宣稱該 commit 已完整實測。
 
 ## 共用環境變數
 
@@ -54,11 +56,25 @@ M0-4 的人工說明與診斷頁答案只寫入 `verify/local/<run id>/m0-4-note
 違反時列出原因並以退出碼 1 結束；目錄不存在或只有 `.gitkeep` 時印出 `INFO` 並通過。
 
 ```bash
-go -C verify run ./cmd/mkreport -env <meta.env> -results <log> [-results <log>...] -m0-5 pending|pass|fail -out <report.md>
-go -C verify run ./cmd/reportcheck verify/reports
+go -C spikes run github.com/ihsieh31/alca-bots/verify/cmd/mkreport -env <meta.env> -results <log> [-results <log>...] -m0-5 pending|pass|fail -out <report.md>
+go -C spikes run github.com/ihsieh31/alca-bots/verify/cmd/reportcheck verify/reports
 ```
 
 ## 輸入介面
 
 - `spikes/s3-claude/check.sh` 輸出 `RESULT`／`MEASURE` 行（ID 為 `M0-1`、`M0-2`、`M0-3`；`S3-H1`、`S3-H2` 會對應到 `M0-1`、`M0-3`）。只有 `INFO` 行時記為未執行，並依說明對應固定原因代碼。
 - `spikes/s5-tsnet/cmd/diag`（建置後為 `spikes/bin/diag`）是 M0-4 的人工診斷頁。互動執行時 `verify-host.sh` 會啟動它、印出 `tailscale serve` 指令與網址，等使用者輸入 `PASS`／`FAIL`／`SKIP` 與一行說明。可用環境變數 `M0_4_RESULT` 與 `M0_4_NOTE` 預先提供；非互動且未提供時記為未執行（`manual_not_run`）。
+
+## M1 執行
+
+```sh
+bash -n verify/verify-host.sh verify/m1/check.sh verify/m1/preflight.sh
+bash verify/tests/m1-preflight.sh
+bash verify/m1/preflight.sh
+./verify/verify-host.sh --stage M1
+go -C spikes test github.com/ihsieh31/alca-bots/verify/...
+```
+
+M1 前置檢查唯讀，缺少 macOS/arm64、`_alca`、helper/control socket、兩位成員 uid、Keychain／工作階段／有效 HTTPS origin 或人工 evidence 時，輸出 `RESULT <ID> INFO needs-host 缺什麼；人工補好後重跑…` 並以 0 結束。`verify/m1/check.sh [R1…H3]` 呼叫 `server/hosttests`；已具備真前置的 FAIL 保持 FAIL 且非 0，缺前置的 INFO 保持 needs-host。真機、人請人批人下載與 U1–U5 的步驟見 [verify/m1/manual.md](m1/manual.md)。
+
+M1 報告由 `mkreport -stage M1` 用固定 allowlist 產生，先做草稿檢查再寫正式檔；`--require-pass` 擋下未執行案例。檢查器會同時接受 M0 與 M1 標題，保留 M0 舊報告。M1 的 Go 指令全部使用 `go -C spikes ...`，不直接改 `spikes` 程式。

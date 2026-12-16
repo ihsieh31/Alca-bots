@@ -1,10 +1,61 @@
 #!/bin/bash
-# 根目錄 make verify-host 的入口：跑 M0 檢查、保存原始輸出、產生清理摘要並檢查報告。
+# 根目錄 make verify-host 的入口：依階段跑 M0/M1 檢查、保存原始輸出並檢查報告。
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 repo_root="$(cd "$script_dir/.." && pwd -P)"
 cd "$repo_root"
+
+require_pass=0
+stage=""
+while [ "$#" -gt 0 ]; do
+  arg="$1"
+  shift
+  case "$arg" in
+    --require-pass)
+      require_pass=1
+      ;;
+    --stage)
+      if [ "$#" -eq 0 ]; then
+        echo "--stage 需要 M0 或 M1" >&2
+        exit 2
+      fi
+      if [ -n "$stage" ]; then
+        echo "重複指定階段：$stage 與 $1" >&2
+        exit 2
+      fi
+      stage="$1"
+      shift
+      ;;
+    --stage=*)
+      if [ -n "$stage" ]; then
+        echo "重複指定階段：$stage 與 ${arg#--stage=}" >&2
+        exit 2
+      fi
+      stage="${arg#--stage=}"
+      ;;
+    -*)
+      echo "未知參數：$arg" >&2
+      exit 2
+      ;;
+    *)
+      if [ -n "$stage" ] || [[ "$arg" != M[0-9] ]]; then
+        echo "未知參數：$arg" >&2
+        exit 2
+      fi
+      stage="$arg"
+      ;;
+  esac
+done
+
+if [ -z "$stage" ]; then
+  stage="$(sed -n 's/^目前階段：\*\*\(M[0-9]\+\)\*\*.*/\1/p' "$repo_root/docs/STAGES.md" | head -n 1)"
+fi
+case "$stage" in
+  M0|M1) ;;
+  *) echo "無效階段：$stage（只允許 M0、M1）" >&2; exit 2 ;;
+esac
+export ALCA_STAGE="$stage"
 
 ALCA_RUN_ID="$(date -u +%Y-%m-%dT%H%M%SZ)"
 ALCA_RUN_DIR="$repo_root/verify/local/$ALCA_RUN_ID"
@@ -28,6 +79,11 @@ export CLAUDE_BIN
 
 local_dir="$ALCA_RUN_DIR"
 time_utc="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+git_status_porcelain="$(git status --porcelain=v1 2>/dev/null || true)"
+dirty_tree=0
+if [ -n "$git_status_porcelain" ]; then
+  dirty_tree=1
+fi
 
 commit_full="$(git rev-parse HEAD 2>/dev/null || true)"
 if [[ "$commit_full" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
@@ -73,6 +129,116 @@ else
   echo "INFO	spikes/build.sh 失敗，詳見 verify/local/${ALCA_RUN_ID}/build.log。"
   tail -n 20 "$build_log" || true
   build_status="build FAIL"
+fi
+
+go_check_module() {
+  go -C spikes "$@"
+}
+
+go_report_module() {
+  local tool="$1"
+  shift
+  go -C spikes run "github.com/ihsieh31/alca-bots/verify/cmd/${tool}" "$@"
+}
+
+if [ "$stage" = "M1" ]; then
+  : > "$local_dir/m1-preflight.log"
+  set +e
+  bash "$repo_root/verify/m1/preflight.sh" 2>&1 | tee "$local_dir/m1-preflight.log"
+  preflight_rc="${PIPESTATUS[0]}"
+  set -e
+  echo "INFO	M1 前置檢查退出碼 ${preflight_rc}；INFO 不代表案例通過。"
+
+  : > "$local_dir/m1-hosttests.log"
+  set +e
+  bash "$repo_root/verify/m1/check.sh" 2>&1 | tee "$local_dir/m1-hosttests.log"
+  check_rc="${PIPESTATUS[0]}"
+  set -e
+  if [ "$check_rc" -ne 0 ]; then
+    echo "INFO	M1 案例檢查退出碼 ${check_rc}；已執行的 FAIL 保留，未執行的案例記 needs-host。"
+  fi
+
+  if [ -f "$local_dir/m1-hosttests.log" ] \
+    && grep -Eq $'^RESULT[[:space:]]+[^[:space:]]+[[:space:]]+FAIL' "$local_dir/m1-hosttests.log"; then
+    m1_report_status=fail
+  else
+    m1_report_status=pending
+  fi
+
+  if [ -f "$local_dir/m1-preflight.log" ] \
+    && grep -Eq '^RESULT[[:space:]]+CONFIG[[:space:]]+INFO' "$local_dir/m1-preflight.log"; then
+    m1_report_status=not_run
+  fi
+
+  engine_version="unknown"
+  engine_sha256="unknown"
+  version_file="$repo_root/version.json"
+  if [ -f "$version_file" ]; then
+    engine_version="$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$version_file" | head -n 1)"
+    engine_sha256="$(sed -n 's/.*"sha256"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$version_file" | head -n 1)"
+  fi
+  case "$m1_report_status" in
+  fail)
+    programs="engine ${engine_version:-unknown} sha256 ${engine_sha256:-unknown} ${build_status} m1 FAIL"
+    ;;
+  not_run)
+    programs="engine ${engine_version:-unknown} sha256 ${engine_sha256:-unknown} ${build_status} m1 not_run"
+    ;;
+  *)
+    programs="engine ${engine_version:-unknown} sha256 ${engine_sha256:-unknown} ${build_status} m1 needs-host"
+    ;;
+  esac
+
+  {
+    printf 'commit=%s\n' "$commit_full"
+    printf 'device=%s\n' "$device"
+    printf 'os=%s\n' "$os_value"
+    printf 'programs=%s\n' "$programs"
+    printf 'time=%s\n' "$time_utc"
+  } > "$local_dir/meta.env"
+  if [ "$dirty_tree" -eq 1 ]; then
+    printf 'INFO	dirty tree：目前工作樹有未提交修改；Commit 僅是 HEAD，不代表該 commit 已完整實測。\n' \
+      >> "$local_dir/m1-preflight.log"
+  fi
+
+  mkdir -p "$repo_root/verify/reports"
+  report_name="${ALCA_RUN_ID}-${commit_short}.md"
+  report_path="$repo_root/verify/reports/${report_name}"
+  report_args=(-results "$local_dir/m1-preflight.log" -results "$local_dir/m1-hosttests.log" \
+    -env "$local_dir/meta.env" -out "$report_path" -stage M1)
+
+  go_report_module mkreport "${report_args[@]}"
+  set +e
+  go_report_module reportcheck ../verify/reports
+  draft_rc=$?
+  set -e
+
+  if [ "$m1_report_status" = "fail" ]; then
+    echo "INFO	已執行的 M1 案例 FAIL；報告保留 FAIL，不偽裝成草稿通過。"
+  fi
+  go_report_module mkreport "${report_args[@]}"
+  set +e
+  go_report_module reportcheck ../verify/reports
+  final_rc=$?
+  set -e
+
+  echo "INFO	原始輸出：verify/local/${ALCA_RUN_ID}/"
+  echo "INFO	清理摘要：verify/reports/${report_name}"
+  if [ "$draft_rc" -ne 0 ] || [ "$final_rc" -ne 0 ]; then
+    echo "INFO	報告檢查未通過（草稿 ${draft_rc}、最終 ${final_rc}），報告與原始檔已保留。"
+    exit 1
+  fi
+  if [ "$require_pass" -eq 1 ]; then
+    set +e
+    go_report_module reportcheck -require-pass ../verify/reports
+    require_rc=$?
+    set -e
+    if [ "$require_rc" -ne 0 ]; then
+      echo "INFO	--require-pass 下有案例未執行或 FAIL；M1 尚未通過。"
+      exit 1
+    fi
+  fi
+  exit 0
 fi
 
 s3_log="$local_dir/s3-claude.log"
@@ -329,10 +495,10 @@ report_name="${ALCA_RUN_ID}-${commit_short}.md"
 report_path="$repo_root/verify/reports/${report_name}"
 report_args=(-results "$s3_log" -results "$s3_status_log" -results "$m0_4_log" -env "$local_dir/meta.env" -out "$report_path")
 
-go -C verify run ./cmd/mkreport "${report_args[@]}" -m0-5 pending
+go_report_module mkreport "${report_args[@]}" -m0-5 pending
 
 set +e
-go -C verify run ./cmd/reportcheck ../verify/reports
+go_report_module reportcheck ../verify/reports
 draft_rc=$?
 set -e
 
@@ -341,10 +507,10 @@ if [ "$draft_rc" -eq 0 ]; then
 else
   m05_status="fail"
 fi
-go -C verify run ./cmd/mkreport "${report_args[@]}" -m0-5 "$m05_status"
+go_report_module mkreport "${report_args[@]}" -m0-5 "$m05_status"
 
 set +e
-go -C verify run ./cmd/reportcheck ../verify/reports
+go_report_module reportcheck ../verify/reports
 final_rc=$?
 set -e
 
