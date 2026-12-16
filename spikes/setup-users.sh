@@ -47,6 +47,8 @@ for user in $USERS; do
     -GID "$STAFF_GID" \
     -password "$password"
   dscl . -create "/Users/$user" IsHidden 1
+  # sysadminctl 只指定家目錄不建立；claude 需要真的家目錄。
+  createhomedir -c -u "$user" >/dev/null
 
   echo "INFO	已建立隱藏測試帳號：${user}（密碼存在 Keychain 的 alcaspike/${user}）"
 done
