@@ -126,3 +126,7 @@ claude -p --input-format stream-json --output-format stream-json --verbose
 - 兩種轉接器對同一組錄製輸入產生相同的正規化事件序列。
 - 閒置 120 秒後程序數歸零（GOALS §8.1「閒置 bot 的常駐程序數 0」）。
 - 卡住偵測與強制結束有測試。
+
+### 可信版本與結果提交
+
+engine 透過注入的 Workspaces.Workspace(ownerID,version) 取得 files 保存的可信 manifest SHA-256，送入 SpawnSpec；不能從成員可改的版本目錄推導信任。Supervisor 對 worker 的 Wait／收尾錯誤一律回失敗、清除 FinalText；引擎先送出的成功事件不代表可提交。只有 worker 通過收尾驗證後才確認 checkpoint。

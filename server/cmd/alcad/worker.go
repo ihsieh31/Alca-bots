@@ -32,11 +32,11 @@ func runWorker(ctx context.Context, member string, cfg Config) error {
 	if unixName != "alca-"+short {
 		return fmt.Errorf("-member %q 與目前 OS 帳號 %q 不符", short, unixName)
 	}
-	identity, err := host.WorkerIdentityFor(cfg.DataDir, "alca-"+short, unixName, uint32(uid))
+	home, err := host.MemberHome(cfg.DataDir, unixName)
 	if err != nil {
 		return err
 	}
-	return serveMemberWorker(ctx, cfg, identity)
+	return serveMemberWorker(ctx, cfg, host.WorkerIdentity{Name: unixName, Home: home, UID: uint32(uid)})
 }
 
 func serveMemberWorker(ctx context.Context, cfg Config, identity host.WorkerIdentity) error {

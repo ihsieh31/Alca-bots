@@ -35,6 +35,7 @@ type WorkerIdentity struct {
 }
 
 type SpawnSpec struct {
+	ManifestSHA256   string          `json:"manifest_sha256"`
 	Member           WorkerIdentity  `json:"member"`
 	RunID            string          `json:"run_id"`
 	AttemptID        string          `json:"attempt_id"`

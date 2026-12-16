@@ -68,7 +68,10 @@ type fixture struct {
 func newFixture(t *testing.T, userNames ...string) *fixture {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	dir := t.TempDir()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	db, err := store.Open(filepath.Join(dir, "db", "alca.sqlite"), store.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -77,9 +80,9 @@ func newFixture(t *testing.T, userNames ...string) *fixture {
 		t.Fatal(err)
 	}
 	users := &fakeUsers{users: map[string]protocol.User{}}
-	for index, name := range userNames {
+	for _, name := range userNames {
 		userID := "usr_" + name
-		users.users[userID] = protocol.User{ID: userID, Name: name, State: "active", UnixUID: uint32(5000 + index)}
+		users.users[userID] = protocol.User{ID: userID, Name: name, State: "active", UnixUID: uint32(os.Geteuid())}
 	}
 	filesystem := &fakeFS{}
 	lib := files.NewLibrary(db, users, filesystem, dir, fakeAuthorizer{})
@@ -316,3 +319,5 @@ func copyTreeForTest(src, dst string) error {
 	}
 	return nil
 }
+
+func (*fakeFS) MemberAccess(context.Context, string, uint32, bool) error { return nil }

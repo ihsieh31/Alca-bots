@@ -166,3 +166,11 @@ func WorkerIdentityFor(dataRoot, userID, unixName string, uid uint32) (WorkerIde
 **擴充點**：新的作業系統或新的容器／瀏覽器技術，就是在這裡多一份實作。
 
 **驗收重點**：macOS 與 Linux 實作通過同一組介面測試；假實作與真實作通過同一組契約測試。
+
+### worker 安全收尾
+
+worker 依 [RPC](../contracts/rpc.md#worker-完整性與恢復) 在已驗證 uid 的連線綁定資料庫身分、保存 attempt 的 pid／核心啟動時間／世代與停止收據，重啟盤點程序組；未知或無法證明停止時回 worker_unavailable。frozen manifest 必須符合 coordinator 提供的可信 hash，啟動前及回收後驗證完整檔案樹。helper 逐段以 openat/O_NOFOLLOW 固定 fd，ACL 經繼承 fd 設定，chmod/chown 直接操作同一 fd。
+
+`MemberAccess` 固定 fd 後只增加指定 uid 的存取；`osFS.MemberAccess` 與 Clone 可一併注入 files。`VerifyFrozenWorkspace` 是 files／worker 共用的 manifest 契約驗證入口。真程序回收以 `-tags host` 的 `TestHostRestartReclaimsRecordedProcess` 與 `TestHostRecoveryNeverSignalsReusedPID` 驗證；兩個成員帳號與真引擎的版本讀取／竄改失敗由 `hosttests.TestHostTwoMembersFrozenWorkspaceIntegrity` 驗證，缺部署、本人 session 或授權旗標只輸出 INFO／needs-host。
+
+安全審查修正的驗證界線：第 2 項以祖先目錄置換測試確認 fd ACL 不會作用到外部檔案；第 5 項以重啟收據、pending 意圖與真程序 pid 世代測試確認不誤報 stopped；第 7 項測試資料庫身分綁定且拒絕換人；第 8 項測試 files 真 SQLite／FS 產物通過 worker 的完整驗證，並清除繼承寫入 ACL；第 9 項測試啟動前／收尾後竄改失敗與 supervisor 不提交回答；第 10 項測試單檔上傳回傳包含該檔的完整版本。需要 Unix socket 與兩個帳號的案例在受限沙盒可能略過，不能把略過當真機 PASS。

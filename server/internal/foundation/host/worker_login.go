@@ -274,7 +274,7 @@ func (s *workerServer) serveLoginRequest(wc *workerConn, reqID string, entry *wo
 	if state == "pending" && url != "" {
 		login := &protocol.LoginSession{
 			ID:        entry.id,
-			UserID:    s.self.UserID,
+			UserID:    s.userID(),
 			URL:       url,
 			State:     "pending",
 			ExpiresAt: entry.expiresAt,

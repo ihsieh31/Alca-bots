@@ -10,10 +10,10 @@
 
 | method | params | result / 行為 |
 |---|---|---|
-| `worker.status` | — | 啟動版本、成員識別、活動 attempt；在允許啟動新嘗試前用於釐清程序狀態。 |
-| `worker.start` | run_id、attempt_id、input_snapshot_id、workspace_version、bundle、resume_ref? | worker 驗證參照後啟動已設定的引擎，同一已接受的 attempt 重送返回原狀態；標準事件沿同連線回傳。 |
-| `worker.cancel` | run_id、attempt_id | 通知引擎並收回程序組，回報「終止中／已停止」；連線失效也收回所屬嘗試。 |
-| `worker.login` | engine、login_id | 在虛擬終端以成員帳號執行該引擎的訂閱登入指令，沿連線回傳授權網址並接收使用者貼回的代碼；結果由 credentials 存入 vault 或成員自己的設定目錄。同一 login_id 重送返回原狀態。 |
+| `worker.status` | user_id | 啟動版本、成員識別、活動 attempt；在允許啟動新嘗試前用於釐清程序狀態。 |
+| `worker.start` | user_id、run_id、attempt_id、input_snapshot_id、workspace_version、manifest_sha256、bundle、model、token?、resume_ref? | worker 驗證參照後啟動已設定的引擎，同一已接受的 attempt 重送返回原狀態；標準事件沿同連線回傳。 |
+| `worker.cancel` | user_id、run_id、attempt_id | 通知引擎並收回程序組，回報「終止中／已停止」；連線失效也收回所屬嘗試。 |
+| `worker.login` | user_id、engine、login_id | 在虛擬終端以成員帳號執行該引擎的訂閱登入指令，沿連線回傳授權網址並接收使用者貼回的代碼；結果由 credentials 存入 vault 或成員自己的設定目錄。同一 login_id 重送返回原狀態。 |
 
 ## alca-helper
 
@@ -90,3 +90,11 @@ Web UI 透過 `window.alcaBridge` 使用原生能力；在瀏覽器（PWA）中�
 | `openExternal(url)` | 用系統瀏覽器開啟 | `window.open` |
 | `setBackgroundMode(on)` | 關窗後常駐選單列 | — |
 | `onDeepLink(cb)` | `alca://` 連結 | — |
+
+### worker 完整性與恢復
+
+通過雙向 peer uid 驗證後，每個請求都帶 `user_id`（包含 `worker.status`），worker 綁定資料庫 `usr_…` 身分；worker 不用 OS 帳號代替應用身分，首次綁定後不得換人。`worker.start` 必帶 `manifest_sha256`，由 coordinator 向 files.Workspace 取得可信值；worker 在啟動前及程序組回收後都驗證 manifest 原始位元組、version、每個檔案的大小與 SHA-256，拒絕 symlink、特殊檔案與清單外檔案。
+
+worker 在自己的 `.alca/worker-state/` 先同步寫入 attempt 意圖，再記錄 pid、核心啟動時間與世代；重啟先盤點並收回相同程序身分的舊程序組。pid 已重用且原程序組不存在才可確認舊程序停止；缺紀錄、紀錄損毀、啟動窗口未取得 pid 或無法確認程序組清空，一律回 `worker_unavailable`。完成與取消須保留已停止的收據，未知 attempt 不回 `stopped`。
+
+helper 的 ACL 操作從 `/` 開始逐段 `openat(O_NOFOLLOW)`，固定目標 fd；macOS chmod 只使用繼承的 fd（`/dev/fd/3`），不重開原路徑。目錄的擁有者與 mode 使用同一 fd 的 fchown/fchmod，避免檢查與操作間的路徑置換。

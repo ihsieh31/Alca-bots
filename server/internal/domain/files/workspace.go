@@ -46,7 +46,7 @@ func (l *Library) FreezeWorkspace(ctx context.Context, principal protocol.Princi
 		return protocol.Workspace{}, err
 	}
 	defer layout.close()
-	return l.freeze(ctx, layout, principal.UserID, logical, "")
+	return l.freeze(ctx, layout, principal.UserID, logical, nil)
 }
 
 // Workspace 依 owner 與 version 查詢不可變版本。
@@ -79,7 +79,7 @@ func (l *Library) Workspace(ctx context.Context, ownerID, version string) (proto
 	return protocol.Workspace{Version: version, OwnerUserID: ownerID, Root: root, ManifestSHA256: manifestHash}, nil
 }
 
-func (l *Library) freeze(ctx context.Context, layout *homeLayout, ownerID, logical, expectedSHA string) (protocol.Workspace, error) {
+func (l *Library) freeze(ctx context.Context, layout *homeLayout, ownerID, logical string, expected *protocol.FileEntry) (protocol.Workspace, error) {
 	target, err := normalizeLogical(logical)
 	if err != nil || target.area != "workspace" {
 		return protocol.Workspace{}, fmt.Errorf("%w: 只能凍結 workspace", ErrInvalidPath)
@@ -92,12 +92,25 @@ func (l *Library) freeze(ctx context.Context, layout *homeLayout, ownerID, logic
 	} else if err != nil {
 		return protocol.Workspace{}, fmt.Errorf("files: 讀取工作區: %w", err)
 	}
+	if err := l.EnsureHome(ctx, ownerID); err != nil {
+		return protocol.Workspace{}, err
+	}
 	hashes, err := hashTree(source)
 	if err != nil {
 		return protocol.Workspace{}, err
 	}
-	if expectedSHA != "" && len(hashes) == 1 && hashes[0].SHA256 != expectedSHA {
-		return protocol.Workspace{}, ErrConflict
+	if expected != nil {
+		name := strings.TrimPrefix(expected.Path, "workspace/")
+		found := false
+		for _, item := range hashes {
+			if item.Name == name && item.SHA256 == expected.SHA256 && item.Size == expected.Size {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return protocol.Workspace{}, ErrConflict
+		}
 	}
 
 	manifestBytes, version, manifestHash, err := buildManifest(logical, hashes)
@@ -105,21 +118,47 @@ func (l *Library) freeze(ctx context.Context, layout *homeLayout, ownerID, logic
 		return protocol.Workspace{}, err
 	}
 	versionDir := filepath.Join(layout.home, ".alca", "workspaces", version)
+	exists := false
 	if _, err := os.Lstat(versionDir); err == nil {
-		return protocol.Workspace{Version: version, OwnerUserID: ownerID, Root: versionDir, ManifestSHA256: manifestHash}, nil
+		exists = true
+		data, err := os.ReadFile(filepath.Join(versionDir, "manifest.json"))
+		if err != nil || string(data) != string(manifestBytes) {
+			return protocol.Workspace{}, ErrConflict
+		}
+		if err := verifyFrozenHashes(versionDir, hashes); err != nil {
+			return protocol.Workspace{}, err
+		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return protocol.Workspace{}, fmt.Errorf("files: 檢查版本目錄: %w", err)
 	}
 
-	if err := l.fs.Clone(ctx, source, versionDir); err != nil {
-		return protocol.Workspace{}, fmt.Errorf("files: 建立唯讀版本: %w", err)
+	if !exists {
+		if err := l.fs.Clone(ctx, source, versionDir); err != nil {
+			return protocol.Workspace{}, fmt.Errorf("files: 建立唯讀版本: %w", err)
+		}
+		if err := verifyTreeHashes(versionDir, hashes); err != nil {
+			_ = os.RemoveAll(versionDir)
+			return protocol.Workspace{}, err
+		}
+		if err := os.WriteFile(filepath.Join(versionDir, "manifest.json"), manifestBytes, 0o400); err != nil {
+			_ = os.RemoveAll(versionDir)
+			return protocol.Workspace{}, err
+		}
+		if err := makeReadOnly(versionDir); err != nil {
+			_ = os.RemoveAll(versionDir)
+			return protocol.Workspace{}, err
+		}
 	}
-	if err := makeReadOnly(versionDir); err != nil {
-		_ = os.RemoveAll(versionDir)
+	user, err := l.users.GetUser(ctx, ownerID)
+	if err != nil {
 		return protocol.Workspace{}, err
 	}
-	if err := verifyTreeHashes(versionDir, hashes); err != nil {
-		_ = os.RemoveAll(versionDir)
+	if err := filepath.WalkDir(versionDir, func(name string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		return l.memberAccess(ctx, name, user.UnixUID, false)
+	}); err != nil {
 		return protocol.Workspace{}, err
 	}
 
@@ -134,13 +173,17 @@ func (l *Library) freeze(ctx context.Context, layout *homeLayout, ownerID, logic
 		return err
 	})
 	if err != nil {
-		_ = os.RemoveAll(versionDir)
+		if !exists {
+			_ = os.RemoveAll(versionDir)
+		}
 		return protocol.Workspace{}, err
 	}
 	return protocol.Workspace{Version: version, OwnerUserID: ownerID, Root: versionDir, ManifestSHA256: manifestHash}, nil
 }
 
-func hashTree(root string) ([]protocol.FileHash, error) {
+func hashTree(root string) ([]protocol.FileHash, error) { return hashTreeContent(root, false) }
+
+func hashTreeContent(root string, frozen bool) ([]protocol.FileHash, error) {
 	info, err := os.Lstat(root)
 	if errors.Is(err, os.ErrNotExist) {
 		return []protocol.FileHash{}, nil
@@ -161,6 +204,12 @@ func hashTree(root string) ([]protocol.FileHash, error) {
 		}
 		if entry.IsDir() {
 			return nil
+		}
+		if filePath == filepath.Join(root, "manifest.json") {
+			if frozen {
+				return nil
+			}
+			return fmt.Errorf("%w: manifest.json 為保留名稱", ErrInvalidPath)
 		}
 		if !entry.Type().IsRegular() {
 			return fmt.Errorf("%w: 工作區含特殊檔案: %s", ErrInvalidPath, filePath)
@@ -263,3 +312,19 @@ func makeReadOnly(root string) error {
 }
 
 var _ = path.Base
+
+func verifyFrozenHashes(root string, hashes []protocol.FileHash) error {
+	actual, err := hashTreeContent(root, true)
+	if err != nil {
+		return err
+	}
+	if len(actual) != len(hashes) {
+		return ErrConflict
+	}
+	for i := range actual {
+		if actual[i] != hashes[i] {
+			return ErrConflict
+		}
+	}
+	return nil
+}

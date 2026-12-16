@@ -344,6 +344,9 @@ func newHarness(t *testing.T) *harness {
 
 func newHarnessWithOptions(t *testing.T, opts engine.Options) *harness {
 	t.Helper()
+	if opts.Workspaces == nil {
+		opts.Workspaces = testWorkspaces{}
+	}
 	ctx := context.Background()
 	db, err := store.Open(filepath.Join(t.TempDir(), "alca.sqlite"), store.Options{})
 	if err != nil {
@@ -1106,4 +1109,44 @@ func TestRunLimitsFromPolicy(t *testing.T) {
 			t.Fatalf("Checkpoint = (%q, %v, %v)", sid, ok, err)
 		}
 	})
+}
+
+func TestWorkerFinalizationFailureRejectsSuccessfulAnswer(t *testing.T) {
+	h := newHarness(t)
+	p := newFakeProcess()
+	p.waitErr = errors.New("frozen workspace 驗證失敗")
+	h.workers.spawnFunc = func(context.Context, host.SpawnSpec) (host.Process, error) { return p, nil }
+	spec := defaultSpec(defaultUser(), defaultBot(), "run_integrity", "att_integrity")
+	run, err := h.service.Start(context.Background(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.send(`{"type":"system","subtype":"init","session_id":"sess_integrity"}`, `{"type":"result","subtype":"success","session_id":"sess_integrity","result":"不得提交的回答"}`)
+	p.closeOutput()
+	for range run.Events() {
+	}
+	result, err := run.Wait()
+	if err == nil || result.Status != "failed" || result.FinalText != "" {
+		t.Fatalf("收尾失敗不能成功：%+v %v", result, err)
+	}
+	_, ok, err := h.service.Checkpoint(context.Background(), spec.Owner.ID, spec.RunID, spec.Snapshot.ID, spec.Snapshot.WorkspaceVersion)
+	if err != nil || ok {
+		t.Fatalf("驗證失敗不得確認 checkpoint：%v %v", ok, err)
+	}
+}
+
+type testWorkspaces struct{}
+
+func (testWorkspaces) Workspace(_ context.Context, owner, version string) (protocol.Workspace, error) {
+	return protocol.Workspace{OwnerUserID: owner, Version: version, ManifestSHA256: strings.Repeat("a", 64)}, nil
+}
+
+func TestStartPassesTrustedManifestHash(t *testing.T) {
+	h := newHarness(t)
+	spec := defaultSpec(defaultUser(), defaultBot(), "run_hash", "att_hash")
+	_, _ = h.service.Start(context.Background(), spec)
+	specs, _, _, _, _ := h.workers.snapshot()
+	if len(specs) != 1 || specs[0].ManifestSHA256 != strings.Repeat("a", 64) {
+		t.Fatal("必須將 files 可信 hash 傳給 worker")
+	}
 }

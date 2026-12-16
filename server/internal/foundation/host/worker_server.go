@@ -87,6 +87,14 @@ func serveWorkerWithRuntime(ctx context.Context, listener workerListener, self W
 		conns:         make(map[*workerConn]struct{}),
 		shutdownDone:  make(chan struct{}),
 	}
+	s.appUserID = self.UserID
+	journal, err := openAttemptJournal(self.Home)
+	s.journal = journal
+	if err != nil {
+		return fmt.Errorf("host: 開啟 worker 狀態: %w", err)
+	}
+	defer s.journal.root.Close()
+	s.recovered, s.recoveryErr = s.journal.recover()
 	s.ctx, s.cancel = context.WithCancel(ctx)
 	defer s.cancel()
 
@@ -177,6 +185,10 @@ type workerServer struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
+	journal      *attemptJournal
+	recovered    map[attemptKey]attemptRecord
+	recoveryErr  error
+	appUserID    string
 	mu           sync.Mutex
 	attempts     map[attemptKey]*workerAttempt
 	logins       map[string]*workerLogin
@@ -420,6 +432,16 @@ func (s *workerServer) handleConn(wc *workerConn) {
 			_ = wc.writeError(req.ID, invalidRequest("errors.unknown_method"))
 			continue
 		}
+		var binding struct {
+			UserID string `json:"user_id"`
+		}
+		if len(req.Params) > 0 {
+			_ = json.Unmarshal(req.Params, &binding)
+		}
+		if err := s.bindUser(binding.UserID); err != nil {
+			_ = wc.writeError(req.ID, err)
+			continue
+		}
 		switch rpc.Method(req.Method) {
 		case rpc.MethodWorkerStatus:
 			s.handleStatus(wc, req)
@@ -458,6 +480,12 @@ func decodeWorkerInbound(raw json.RawMessage) (rpc.Frame, rpc.Request, error) {
 
 func (s *workerServer) handleStatus(wc *workerConn, req rpc.Request) {
 	s.mu.Lock()
+	if s.recoveryErr != nil {
+		s.mu.Unlock()
+		_ = wc.writeError(req.ID, workerUnavailable("errors.worker_stop_unconfirmed"))
+		return
+	}
+	userID := s.appUserID
 	active := make([]string, 0)
 	for _, a := range s.attempts {
 		if !terminalAttemptState(a.state) {
@@ -468,7 +496,7 @@ func (s *workerServer) handleStatus(wc *workerConn, req rpc.Request) {
 	sort.Strings(active)
 
 	_ = wc.writeResponse(req.ID, WorkerStatus{
-		UserID:           s.self.UserID,
+		UserID:           userID,
 		Version:          workerServerVersion,
 		ActiveAttemptIDs: active,
 	})
@@ -495,6 +523,7 @@ type workerAttempt struct {
 	doneOnce     sync.Once
 	workspaceDir string
 	manifest     workspaceManifest
+	record       attemptRecord
 
 	cancelRequested bool
 	stopOnce        sync.Once
@@ -531,6 +560,12 @@ func (s *workerServer) handleStart(wc *workerConn, req rpc.Request) {
 	key := attemptKey{runID: params.RunID, attemptID: params.AttemptID}
 
 	s.mu.Lock()
+	if _, ok := s.recovered[key]; ok || s.recoveryErr != nil {
+		s.mu.Unlock()
+		zeroBytes(params.Token)
+		_ = wc.writeError(req.ID, workerUnavailable("errors.worker_stop_unconfirmed"))
+		return
+	}
 	if existing, ok := s.attempts[key]; ok {
 		s.mu.Unlock()
 		zeroBytes(params.Token)
@@ -560,6 +595,9 @@ func (s *workerServer) handleStart(wc *workerConn, req rpc.Request) {
 	s.mu.Lock()
 	if startErr != nil {
 		attempt.startErr = startErr
+		if attempt.record.Generation != "" && !attempt.record.Stopped {
+			s.recoveryErr = startErr
+		}
 		attempt.state = "failed"
 		s.mu.Unlock()
 		s.touch()
@@ -612,6 +650,12 @@ func (s *workerServer) startAttempt(a *workerAttempt, p workerStartParams) error
 	if err != nil {
 		return asProtocolError(err, "worker_unavailable", "errors.worker_unavailable")
 	}
+	if manifest.version != p.WorkspaceVersion || manifest.sha256 != p.ManifestSHA256 {
+		return workerUnavailable("errors.workspace_integrity")
+	}
+	if err := verifyWorkspaceManifest(workspaceDir, manifest); err != nil {
+		return workerUnavailable("errors.workspace_integrity")
+	}
 	if _, err := writeBundle(s.self.Home, p.RunID, p.AttemptID, p.Bundle); err != nil {
 		return asProtocolError(err, "worker_unavailable", "errors.worker_unavailable")
 	}
@@ -627,14 +671,34 @@ func (s *workerServer) startAttempt(a *workerAttempt, p workerStartParams) error
 		Dir:   workspaceDir,
 		Stdin: stdin,
 	}
+	generation, err := protocol.NewID("gen")
+	if err != nil {
+		return err
+	}
+	a.record = attemptRecord{RunID: p.RunID, AttemptID: p.AttemptID, Generation: generation, Fingerprint: a.fingerprint}
+	if err := s.journal.save(a.record); err != nil {
+		return workerUnavailable("errors.worker_stop_unconfirmed")
+	}
 	proc, err := s.rt.runner.Start(s.ctx, spec)
 	for i := range env {
 		env[i] = ""
 	}
 	if err != nil {
-		return workerUnavailable("errors.worker_unavailable")
+		// Start 失敗時無法假設 fork 前就失敗；保留 pending 證據。
+		return workerUnavailable("errors.worker_stop_unconfirmed")
 	}
-
+	if identified, ok := proc.(interface{ identity() (int, string, error) }); ok {
+		pid, started, idErr := identified.identity()
+		if idErr == nil {
+			a.record.PID = pid
+			a.record.Started = started
+			idErr = s.journal.save(a.record)
+		}
+		if idErr != nil {
+			_ = proc.Stop()
+			return workerUnavailable("errors.worker_stop_unconfirmed")
+		}
+	}
 	s.mu.Lock()
 	a.workspaceDir = workspaceDir
 	a.manifest = manifest
@@ -680,11 +744,21 @@ func (s *workerServer) pumpAttempt(a *workerAttempt) {
 		s.touch()
 		s.broadcastRaw(a, line)
 	}
-	code, _ := a.proc.Wait()
+	proc := a.proc
+	code, waitErr := proc.Wait()
+	// 即使主程序正常退出，也必須確認整個程序組已收回。
+	stopErr := proc.Stop()
 	verifyErr := verifyWorkspaceManifest(a.workspaceDir, a.manifest)
 
+	if stopErr == nil {
+		a.record.Stopped = true
+		stopErr = s.journal.save(a.record)
+	}
 	s.mu.Lock()
-	if verifyErr != nil && !a.cancelRequested {
+	if stopErr != nil {
+		s.recoveryErr = stopErr
+	}
+	if (verifyErr != nil || waitErr != nil || stopErr != nil) && !a.cancelRequested {
 		a.state = "failed"
 	} else if a.cancelRequested {
 		a.state = "cancelled"
@@ -749,14 +823,9 @@ func (s *workerServer) handleCancel(wc *workerConn, req rpc.Request) {
 		return
 	}
 
-	s.mu.Lock()
-	a := s.attempts[attemptKey{runID: params.RunID, attemptID: params.AttemptID}]
-	s.mu.Unlock()
-	if a != nil {
-		if err := s.cancelAttempt(a); err != nil {
-			_ = wc.writeError(req.ID, workerUnavailable("errors.worker_stop_unconfirmed"))
-			return
-		}
+	if err := s.stopKnownAttempt(attemptKey{params.RunID, params.AttemptID}); err != nil {
+		_ = wc.writeError(req.ID, workerUnavailable("errors.worker_stop_unconfirmed"))
+		return
 	}
 	_ = wc.writeResponse(req.ID, workerCancelResult{State: "stopped"})
 }
@@ -827,3 +896,42 @@ func (s *workerServer) cleanupConn(wc *workerConn) {
 		s.stopLogin(l)
 	}
 }
+
+func (s *workerServer) stopKnownAttempt(key attemptKey) error {
+	s.mu.Lock()
+	a := s.attempts[key]
+	record, known := s.recovered[key]
+	recoveryErr := s.recoveryErr
+	s.mu.Unlock()
+	if recoveryErr != nil {
+		return recoveryErr
+	}
+	if a != nil {
+		return s.cancelAttempt(a)
+	}
+	if known && record.Stopped {
+		return nil
+	}
+	return errWorkerStopUnconfirmed
+}
+
+func (s *workerServer) bindUser(userID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if userID == "" {
+		if s.appUserID != "" {
+			return nil
+		}
+		return invalidRequest("errors.invalid_worker_identity")
+	}
+	if !strings.HasPrefix(userID, "usr_") || !safePathComponent(userID) {
+		return invalidRequest("errors.invalid_worker_identity")
+	}
+	if s.appUserID != "" && s.appUserID != userID {
+		return workerUnavailable("errors.invalid_worker_identity")
+	}
+	s.appUserID = userID
+	return nil
+}
+
+func (s *workerServer) userID() string { s.mu.Lock(); defer s.mu.Unlock(); return s.appUserID }

@@ -155,7 +155,7 @@ func Assemble(ctx context.Context, cfg Config, deps Dependencies) (*App, error) 
 	}
 	var engineService orchestrator.Engine = deps.Engine
 	if engineService == nil {
-		engineService = engine.New(db, credentialService, governanceService, deps.Workers, credentialsIdentities, engine.Options{})
+		engineService = engine.New(db, credentialService, governanceService, deps.Workers, credentialsIdentities, engine.Options{Workspaces: library})
 	}
 	repository := orchestrator.NewRepository(db)
 	lifecycle := orchestrator.NewLifecycle(repository, directory, botService, messagingService, contextBuilder, engineService, governanceService, app.events.For("orchestrator"))

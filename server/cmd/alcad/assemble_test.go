@@ -655,3 +655,6 @@ func waitFor(t *testing.T, timeout time.Duration, condition func() bool) {
 
 var _ fs.FS = staticFS()
 var _ = store.Options{}
+
+// 應用層測試替換 OS ACL；真 uid 與讀寫隔離由 hosttests 驗證。
+func (fakeFS) MemberAccess(context.Context,string,uint32,bool)error {return nil}

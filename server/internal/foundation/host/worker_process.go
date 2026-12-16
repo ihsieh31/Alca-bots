@@ -82,8 +82,6 @@ func (osProcessRunner) Start(ctx context.Context, spec processSpec) (processHand
 	}
 	_ = stdoutW.Close()
 	cmd.Env = nil
-	cmd.Stdin = nil
-	cmd.Stdout = nil
 
 	p := &osProcess{
 		cmd:        cmd,
@@ -93,6 +91,7 @@ func (osProcessRunner) Start(ctx context.Context, spec processSpec) (processHand
 		reaped:     make(chan struct{}),
 		cancelCh:   make(chan struct{}),
 	}
+	p.started, _ = processStartIdentity(p.pgid)
 	go p.readLoop(stdoutR)
 	go p.reap()
 	return p, nil
@@ -101,6 +100,7 @@ func (osProcessRunner) Start(ctx context.Context, spec processSpec) (processHand
 type osProcess struct {
 	cmd        *exec.Cmd
 	pgid       int
+	started    string
 	out        chan json.RawMessage
 	readerDone chan struct{}
 	reaped     chan struct{}
@@ -109,6 +109,13 @@ type osProcess struct {
 	stopMu     sync.Mutex
 	exitCode   int
 	waitErr    error
+}
+
+func (p *osProcess) identity() (int, string, error) {
+	if p.started == "" {
+		return p.pgid, "", errWorkerStopUnconfirmed
+	}
+	return p.pgid, p.started, nil
 }
 
 func (p *osProcess) Output() <-chan json.RawMessage { return p.out }
@@ -140,6 +147,8 @@ func (p *osProcess) readLoop(r io.Reader) {
 
 func (p *osProcess) reap() {
 	p.waitErr = p.cmd.Wait()
+	p.cmd.Stdin = nil
+	p.cmd.Stdout = nil
 	p.exitCode = exitCodeFromState(p.cmd.ProcessState)
 	close(p.reaped)
 }
@@ -172,12 +181,21 @@ func (p *osProcess) Stop() error {
 	defer p.stopMu.Unlock()
 	p.cancelOnce.Do(func() { close(p.cancelCh) })
 
+	if waitProcessGroupGone(p.pgid, time.Now()) {
+		return nil
+	}
+	if !p.canSignalGroup() {
+		return errWorkerStopUnconfirmed
+	}
 	_ = syscall.Kill(-p.pgid, syscall.SIGTERM)
 	termDeadline := time.Now().Add(workerTermGrace)
 	if waitClosed(p.reaped, termDeadline) && waitProcessGroupGone(p.pgid, termDeadline) {
 		return nil
 	}
 
+	if !p.canSignalGroup() {
+		return errWorkerStopUnconfirmed
+	}
 	_ = syscall.Kill(-p.pgid, syscall.SIGKILL)
 	killDeadline := time.Now().Add(workerKillGrace)
 	if waitClosed(p.reaped, killDeadline) && waitProcessGroupGone(p.pgid, killDeadline) {
@@ -461,13 +479,13 @@ func loadWorkspaceManifest(manifest *workspaceManifest, data []byte) error {
 	if err := json.Unmarshal(data, &decoded); err != nil {
 		return fmt.Errorf("host: 解析 frozen manifest: %w", err)
 	}
-	if len(decoded.Files) == 0 {
+	if decoded.Files == nil {
 		return fmt.Errorf("host: frozen manifest 缺少檔案清單")
 	}
 	files := make(map[string]protocol.FileHash, len(decoded.Files))
 	for _, entry := range decoded.Files {
 		name := filepath.FromSlash(entry.Name)
-		if name == "" || name == "." || filepath.IsAbs(name) {
+		if name == "" || name == "." || name == "manifest.json" || !safeRelativePath(name) || filepath.Clean(name) != name || filepath.IsAbs(name) {
 			return fmt.Errorf("host: frozen manifest 含無效路徑 %q", entry.Name)
 		}
 		if name == ".." || strings.HasPrefix(name, ".."+string(filepath.Separator)) {
@@ -636,9 +654,6 @@ func writeBundle(home, runID, attemptID string, bundle protocol.Bundle) (string,
 			if err := homeRoot.Mkdir(rel, 0o700); err != nil {
 				return "", fmt.Errorf("host: 建立嘗試目錄: %w", err)
 			}
-			if err := homeRoot.Chmod(rel, 0o700); err != nil {
-				return "", fmt.Errorf("host: 設定嘗試目錄權限: %w", err)
-			}
 		case err != nil:
 			return "", fmt.Errorf("host: 檢查嘗試目錄: %w", err)
 		default:
@@ -647,9 +662,6 @@ func writeBundle(home, runID, attemptID string, bundle protocol.Bundle) (string,
 			}
 			if !info.IsDir() {
 				return "", fmt.Errorf("host: 嘗試目錄不是目錄: %s", rel)
-			}
-			if err := homeRoot.Chmod(rel, 0o700); err != nil {
-				return "", fmt.Errorf("host: 設定嘗試目錄權限: %w", err)
 			}
 		}
 	}
@@ -711,9 +723,6 @@ func ensureRootDirs(root *os.Root, rel string) error {
 			if err := root.Mkdir(current, 0o700); err != nil {
 				return fmt.Errorf("host: 建立指令檔目錄: %w", err)
 			}
-			if err := root.Chmod(current, 0o700); err != nil {
-				return fmt.Errorf("host: 設定指令檔目錄權限: %w", err)
-			}
 		case err != nil:
 			return fmt.Errorf("host: 檢查指令檔目錄: %w", err)
 		default:
@@ -722,9 +731,6 @@ func ensureRootDirs(root *os.Root, rel string) error {
 			}
 			if !info.IsDir() {
 				return fmt.Errorf("host: 指令檔路徑不是目錄: %s", current)
-			}
-			if err := root.Chmod(current, 0o700); err != nil {
-				return fmt.Errorf("host: 設定指令檔目錄權限: %w", err)
 			}
 		}
 	}
@@ -746,4 +752,46 @@ func (realWorkerClock) Now() time.Time { return time.Now() }
 
 func (realWorkerClock) AfterFunc(d time.Duration, f func()) workerTimer {
 	return time.AfterFunc(d, f)
+}
+
+// VerifyFrozenWorkspace 核對 files 產出的版本與 coordinator 保存的可信 manifest 雜湊。
+// worker 的啟動與收尾共用相同的完整樹驗證。
+func VerifyFrozenWorkspace(dir, version, manifestSHA256 string) error {
+	if !safePathComponent(version) || !validSHA256(manifestSHA256) {
+		return invalidRequest("errors.invalid_workspace_version")
+	}
+	file, err := os.Open(filepath.Join(dir, "manifest.json"))
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	raw, err := io.ReadAll(io.LimitReader(file, maxFrameSize+1))
+	if err != nil {
+		return err
+	}
+	if len(raw) > maxFrameSize {
+		return workerUnavailable("errors.workspace_integrity")
+	}
+	manifest := workspaceManifest{path: filepath.Join(dir, "manifest.json")}
+	if err := loadWorkspaceManifest(&manifest, raw); err != nil {
+		return err
+	}
+	if manifest.version != version || manifest.sha256 != manifestSHA256 {
+		return workerUnavailable("errors.workspace_integrity")
+	}
+	return verifyWorkspaceManifest(dir, manifest)
+}
+
+func (p *osProcess) canSignalGroup() bool {
+	current, err := processStartIdentity(p.pgid)
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
+		// 本 worker 已回收主程序時，仍可收回它留下的原程序組。
+		select {
+		case <-p.reaped:
+			return true
+		default:
+			return false
+		}
+	}
+	return err == nil && p.started != "" && current == p.started
 }

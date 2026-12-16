@@ -238,67 +238,34 @@ func (o *darwinHelperOps) StopWorker(ctx context.Context, name string) error {
 // SetACL 只接受 ALCA_DATA 下的既有路徑，拒絕 symlink 與逃逸；entries 為 macOS
 // chmod +a 的 ACE 字串（例如 "user:alca-b allow read"），以先移除同項再加入的方式冪等套用。
 func (o *darwinHelperOps) SetACL(ctx context.Context, path string, acl ACL) error {
-	safePath, err := o.resolveDataPath(path)
-	if err != nil {
-		return err
-	}
 	if err := validateACLEntries(acl.Entries); err != nil {
 		return err
 	}
 	if err := requireRoot(); err != nil {
 		return err
 	}
+	file, err := o.openDataPath(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
 	for _, entry := range acl.Entries {
-		if err := applyDarwinACE(ctx, safePath, entry); err != nil {
+		if err := applyDarwinACEFile(ctx, file, entry); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (o *darwinHelperOps) resolveDataPath(path string) (string, error) {
+func (o *darwinHelperOps) openDataPath(path string) (*os.File, error) {
 	if err := validateACLPathSyntax(path); err != nil {
-		return "", err
+		return nil, err
 	}
-	if o.root == "" {
-		return "", invalidFieldError("path")
+	rel, err := filepath.Rel(o.root, filepath.Clean(path))
+	if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
+		return nil, forbiddenError()
 	}
-	cleanRoot := filepath.Clean(o.root)
-	cleanPath := filepath.Clean(path)
-	rootInfo, err := os.Lstat(cleanRoot)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return "", &protocol.Error{Code: "not_found", MessageKey: "errors.not_found"}
-		}
-		return "", fmt.Errorf("檢查資料根目錄: %w", err)
-	}
-	if rootInfo.Mode()&os.ModeSymlink != 0 || !rootInfo.IsDir() {
-		return "", invalidFieldError("path")
-	}
-	rel, err := filepath.Rel(cleanRoot, cleanPath)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", forbiddenError()
-	}
-	cur := cleanRoot
-	if rel != "." {
-		for _, part := range strings.Split(rel, string(filepath.Separator)) {
-			if part == "" || part == "." {
-				continue
-			}
-			cur = filepath.Join(cur, part)
-			info, err := os.Lstat(cur)
-			if err != nil {
-				if errors.Is(err, os.ErrNotExist) {
-					return "", &protocol.Error{Code: "not_found", MessageKey: "errors.not_found"}
-				}
-				return "", fmt.Errorf("檢查資料路徑: %w", err)
-			}
-			if info.Mode()&os.ModeSymlink != 0 {
-				return "", invalidFieldError("path")
-			}
-		}
-	}
-	return cleanPath, nil
+	return openNoFollow(path, false)
 }
 
 func (o *darwinHelperOps) writeWorkerPlist(name, unixName string) error {
@@ -355,33 +322,40 @@ func (o *darwinHelperOps) loadWorkerService(ctx context.Context, name string) er
 }
 
 func ensureDirectory(path string, perm os.FileMode, uid, gid int) error {
-	if err := os.MkdirAll(path, perm); err != nil {
-		return err
-	}
-	info, err := os.Lstat(path)
+	file, err := openNoFollow(path, true)
 	if err != nil {
 		return err
 	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-		return errors.New("路徑不是一般目錄")
-	}
-	if err := os.Chown(path, uid, gid); err != nil {
+	defer file.Close()
+	if err := file.Chown(uid, gid); err != nil {
 		return err
 	}
-	return os.Chmod(path, perm)
+	return file.Chmod(perm)
 }
 
 func ensureDarwinACL(ctx context.Context, path, entry string) error {
-	if err := applyDarwinACE(ctx, path, entry); err != nil {
-		return err
-	}
-	return nil
+	return applyDarwinACE(ctx, path, entry)
 }
 
 func applyDarwinACE(ctx context.Context, path, entry string) error {
-	_, _ = runCommand(ctx, "/bin/chmod", "-a", entry, path)
-	if _, err := runCommand(ctx, "/bin/chmod", "+a", entry, path); err != nil {
-		return fmt.Errorf("設定 ACL %s: %w", path, err)
+	file, err := openNoFollow(path, false)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	return applyDarwinACEFile(ctx, file, entry)
+}
+
+// fdescfs 直接操作繼承的 fd；chmod 不再解析成員能置換的原路徑。
+func applyDarwinACEFile(ctx context.Context, file *os.File, entry string) error {
+	run := func(op string) error {
+		cmd := exec.CommandContext(ctx, "/bin/chmod", op, entry, "/dev/fd/3")
+		cmd.ExtraFiles = []*os.File{file}
+		return cmd.Run()
+	}
+	_ = run("-a") // 沒有同項 ACE 時移除會失敗；加入錯誤仍必須回傳。
+	if err := run("+a"); err != nil {
+		return fmt.Errorf("設定 fd ACL: %w", err)
 	}
 	return nil
 }

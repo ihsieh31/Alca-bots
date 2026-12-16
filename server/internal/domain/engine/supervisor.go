@@ -219,9 +219,6 @@ func (r *run) handleEvent(event protocol.EngineEvent) bool {
 		} else {
 			r.lastText = r.finalText
 		}
-		if r.doneStatus == "ok" && r.sessionID != "" {
-			r.persistConfirmedCheckpoint()
-		}
 	}
 	r.emitEvent(event)
 	return false
@@ -369,6 +366,9 @@ func (r *run) handleOutputClosed() {
 		ctx, cancel := context.WithTimeout(context.Background(), r.grace())
 		err := r.proc.Wait(ctx)
 		cancel()
+		if err != nil {
+			r.runErr = errors.Join(r.runErr, err)
+		}
 		if errors.Is(err, context.DeadlineExceeded) {
 			r.stopped = false
 			r.stopProcess()
@@ -388,6 +388,9 @@ func (r *run) reapAfterDone() {
 	ctx, cancel := context.WithTimeout(context.Background(), r.grace())
 	err := r.proc.Wait(ctx)
 	cancel()
+	if err != nil {
+		r.runErr = errors.Join(r.runErr, err)
+	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		r.stopped = false
 		r.stopProcess()
@@ -434,6 +437,9 @@ func (r *run) finishOutcome() (Result, error) {
 	if r.doneSeen {
 		r.reapAfterDone()
 	}
+	if r.runErr == nil && r.stopErr == nil && r.doneSeen && r.doneStatus == "ok" && r.sessionID != "" {
+		r.persistConfirmedCheckpoint()
+	}
 	status := r.doneStatus
 	if status == "" {
 		status = "failed"
@@ -446,5 +452,10 @@ func (r *run) finishOutcome() (Result, error) {
 	if result.FinalText == "" {
 		result.FinalText = r.lastText
 	}
-	return result, errors.Join(r.runErr, r.stopErr)
+	if err := errors.Join(r.runErr, r.stopErr); err != nil {
+		result.Status = "failed"
+		result.FinalText = ""
+		return result, err
+	}
+	return result, nil
 }

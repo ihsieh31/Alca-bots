@@ -33,19 +33,26 @@ type Authorizer interface {
 
 // Library 是 files 模組的擁有者。
 type Library struct {
-	db     *store.DB
-	users  Users
-	fs     host.FS
-	root   string
-	auth   Authorizer
-	mu     sync.Mutex
-	events *bus.Client
-	unsub  bus.Unsubscribe
+	db           *store.DB
+	users        Users
+	fs           host.FS
+	memberAccess func(context.Context, string, uint32, bool) error
+	root         string
+	auth         Authorizer
+	mu           sync.Mutex
+	events       *bus.Client
+	unsub        bus.Unsubscribe
 }
 
 // NewLibrary 建立 Library；root 是 ALCA_DATA 根目錄。
 func NewLibrary(db *store.DB, users Users, filesystem host.FS, root string, auth Authorizer) *Library {
-	return &Library{db: db, users: users, fs: filesystem, root: filepath.Clean(root), auth: auth}
+	access := host.MemberAccess
+	if permissions, ok := filesystem.(interface {
+		MemberAccess(context.Context, string, uint32, bool) error
+	}); ok {
+		access = permissions.MemberAccess
+	}
+	return &Library{db: db, users: users, fs: filesystem, memberAccess: access, root: filepath.Clean(root), auth: auth}
 }
 
 // Migrations 回傳 files 模組自己的遷移集合。
@@ -134,8 +141,12 @@ func (l *Library) EnsureHome(ctx context.Context, userID string) error {
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("%w: 家目錄不是普通目錄", ErrInvalidPath)
 	}
-	for _, rel := range []string{"workspace", "library", "library/private", "library/team", "inbox", "bots", ".alca", ".alca/workspaces"} {
+	for _, rel := range []string{"workspace", "library", "library/private", "library/team", "inbox", "bots", ".alca", ".alca/workspaces", ".alca/runs", ".alca/worker-state"} {
 		if err := ensureHomeDir(home, rel); err != nil {
+			return err
+		}
+		writable := rel != ".alca" && rel != ".alca/workspaces"
+		if err := l.memberAccess(ctx, filepath.Join(home, rel), user.UnixUID, writable); err != nil {
 			return err
 		}
 	}
@@ -242,6 +253,9 @@ func (l *Library) Open(ctx context.Context, principal protocol.Principal, ownerI
 
 // Upload 寫入單檔；workspace 完成後建立完整 frozen version。
 func (l *Library) Upload(ctx context.Context, principal protocol.Principal, dest string, reader io.Reader, size int64) (protocol.FileEntry, error) {
+	if path.Clean(dest) == "workspace/manifest.json" {
+		return protocol.FileEntry{}, fmt.Errorf("%w: manifest.json 為版本保留名稱", ErrInvalidPath)
+	}
 	if size < 0 || size > maxUploadSize {
 		return protocol.FileEntry{}, fmt.Errorf("%w: 檔案大小超過 100MB", ErrInvalidPath)
 	}
@@ -280,7 +294,7 @@ func (l *Library) Upload(ctx context.Context, principal protocol.Principal, dest
 		return protocol.FileEntry{}, err
 	}
 	if area == "workspace" {
-		version, err := l.freeze(ctx, layout, principal.UserID, dest, entry.SHA256)
+		version, err := l.freeze(ctx, layout, principal.UserID, "workspace", &entry)
 		if err != nil {
 			return protocol.FileEntry{}, err
 		}

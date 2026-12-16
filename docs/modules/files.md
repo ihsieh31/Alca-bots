@@ -61,3 +61,9 @@ type Authorizer interface {        // sharing 實作
 - 路徑穿越、符號連結、`..`、絕對路徑的測試全部解析回家目錄內或回傳錯誤。
 - clonefile 1GB 目錄 ≤ 1 秒。
 - 投遞的檔案在收件者帳號下可讀、不可寫。
+
+### frozen 版本契約
+
+單檔上傳凍結整個 workspace 目錄。files 在版本目錄寫入與資料庫相同的 manifest.json（含空清單），保留該名稱並驗證複本內容；既有版本也要核對磁碟 manifest 與內容，不能僅因目錄存在就回成功。成員的讀取／穿越與 attempt 寫入權依 [file-layout](../contracts/file-layout.md#frozen-workspace-與-worker-狀態) 以本人 ACL 配置，不對群組開放。
+
+Library 的檔案系統依賴若提供 `MemberAccess(ctx,path,uid,writable)`，會與 Clone 一起注入權限操作；正式 `host.NewFS()` 提供真 ACL 實作，未提供時使用 host 的正式權限操作。應用層替身可替換此 OS 邊界；真帳號權限仍由 hosttests 驗證。

@@ -49,8 +49,15 @@ type WorkerIdentities interface {
 	WorkerIdentity(ctx context.Context, userID string) (host.WorkerIdentity, error)
 }
 
-// Options 調整 engine 的監管行為；零值使用正式預設。
+// Workspaces 由 files 提供資料庫內可信的版本雜湊。
+type Workspaces interface {
+	Workspace(context.Context, string, string) (protocol.Workspace, error)
+}
+
+// Options 注入可信工作區並調整監管行為；時間零值使用正式預設。
 type Options struct {
+	// Workspaces 必須由 files 提供。
+	Workspaces Workspaces
 	// StallAfter 是沒有事件多久後視為卡住；零值使用 5 分鐘。
 	StallAfter time.Duration
 	// StopGrace 是要求停止程序後等待回收的期限；零值使用 30 秒。
@@ -100,6 +107,7 @@ type Service struct {
 	policy     Policies
 	workers    host.Workers
 	identities WorkerIdentities
+	workspaces Workspaces
 	stallAfter time.Duration
 	stopGrace  time.Duration
 	now        func() time.Time
@@ -125,6 +133,7 @@ func New(db *store.DB, creds Credentials, policy Policies, workers host.Workers,
 		policy:     policy,
 		workers:    workers,
 		identities: identities,
+		workspaces: opts.Workspaces,
 		stallAfter: stallAfter,
 		stopGrace:  stopGrace,
 		now:        now,
@@ -226,6 +235,16 @@ func (s *Service) Start(ctx context.Context, spec RunSpec) (Run, error) {
 	if err != nil {
 		return nil, err
 	}
+	if s.workspaces == nil {
+		return nil, errors.New("engine: 缺少可信工作區提供者")
+	}
+	workspace, err := s.workspaces.Workspace(ctx, spec.Owner.ID, spec.Snapshot.WorkspaceVersion)
+	if err != nil {
+		return nil, fmt.Errorf("engine: 讀取可信工作區: %w", err)
+	}
+	if workspace.OwnerUserID != spec.Owner.ID || workspace.Version != spec.Snapshot.WorkspaceVersion || len(workspace.ManifestSHA256) != 64 {
+		return nil, &protocol.Error{Code: "worker_unavailable", MessageKey: "errors.workspace_integrity"}
+	}
 	policy, err := s.policy.Effective(ctx, spec.Owner.ID)
 	if err != nil {
 		return nil, fmt.Errorf("engine: 讀取成員政策: %w", err)
@@ -254,6 +273,7 @@ func (s *Service) Start(ctx context.Context, spec RunSpec) (Run, error) {
 		AttemptID:        spec.AttemptID,
 		InputSnapshotID:  spec.Snapshot.ID,
 		WorkspaceVersion: spec.Snapshot.WorkspaceVersion,
+		ManifestSHA256:   workspace.ManifestSHA256,
 		Bundle:           spec.Snapshot.Bundle,
 		ResumeRef:        spec.ResumeRef,
 		Model:            plan.Model,

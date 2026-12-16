@@ -305,7 +305,7 @@ func newTestWorkerEnv(t *testing.T) *testWorkerEnv {
 		workspaceRoot: workspaceRoot,
 		socket:        socket,
 		identity: WorkerIdentity{
-			UserID: "user_b",
+			UserID: "usr_b",
 			Name:   "alca-b",
 			Home:   home,
 			UID:    200,
@@ -576,6 +576,7 @@ func TestWorkerRejectsWrongPeer(t *testing.T) {
 			AttemptID:        "att_1",
 			InputSnapshotID:  "snap_1",
 			WorkspaceVersion: "ver_1",
+			ManifestSHA256:   strings.Repeat("a", 64),
 			Model:            "claude-sonnet-4-5",
 		})
 		if err != nil {
@@ -615,6 +616,7 @@ func TestAttemptReplayConflict(t *testing.T) {
 		AttemptID:        "att_1",
 		InputSnapshotID:  "snap_1",
 		WorkspaceVersion: version,
+		ManifestSHA256:   testManifestHash(t, workspaceDir),
 		Bundle: protocol.Bundle{
 			InstructionFiles: map[string][]byte{"CLAUDE.md": []byte("平台規則：只讀")},
 			AppendPrompt:     "補充規則",
@@ -779,6 +781,7 @@ func TestDisconnectStopsProcessGroup(t *testing.T) {
 			AttemptID:        "att_1",
 			InputSnapshotID:  "snap_1",
 			WorkspaceVersion: "ver_1",
+			ManifestSHA256:   testManifestHash(t, filepath.Join(env.workspaceRoot, "ver_1")),
 			Model:            "claude-sonnet-4-5",
 		})
 		if err != nil {
@@ -799,7 +802,7 @@ func TestDisconnectStopsProcessGroup(t *testing.T) {
 		_ = proc.Wait(ctx)
 
 		if err := client.StopAttempt(ctx, env.identity, "run_1", "att_1"); err != nil {
-			t.Fatalf("不存在的 attempt cancel 應視為已停止: %v", err)
+			t.Fatalf("已確認停止的 attempt 重送 cancel 應成功: %v", err)
 		}
 	})
 
@@ -825,6 +828,7 @@ func TestDisconnectStopsProcessGroup(t *testing.T) {
 			AttemptID:        "att_1",
 			InputSnapshotID:  "snap_1",
 			WorkspaceVersion: "ver_1",
+			ManifestSHA256:   testManifestHash(t, filepath.Join(env.workspaceRoot, "ver_1")),
 			Model:            "claude-sonnet-4-5",
 		})
 		if err != nil {
@@ -906,6 +910,7 @@ func TestIdleWorkerExits(t *testing.T) {
 			AttemptID:        "att_1",
 			InputSnapshotID:  "snap_1",
 			WorkspaceVersion: "ver_1",
+			ManifestSHA256:   testManifestHash(t, filepath.Join(env.workspaceRoot, "ver_1")),
 			Model:            "claude-sonnet-4-5",
 		})
 		if err != nil {
@@ -1234,4 +1239,14 @@ func readServerFrame(t *testing.T, conn *net.UnixConn) rpc.Frame {
 		t.Fatalf("讀取 frame: %v", err)
 	}
 	return frame
+}
+
+func testManifestHash(t *testing.T, dir string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
 }

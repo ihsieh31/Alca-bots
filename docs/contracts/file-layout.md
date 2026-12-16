@@ -55,3 +55,9 @@ M1 只使用 `workspace/`、`library/`、`inbox/`；不接受 client 的主機�
 
 ## TEAM.md
 `ALCA_DATA/homes/_team/TEAM.md`，由管理員在 UI 編輯，所有 bots 的指令檔都會帶入。
+
+## frozen workspace 與 worker 狀態
+
+`.alca/workspaces/<version>/manifest.json` 是 UTF-8 JSON：`{version,logical_path,files:[{name,sha256,size}]}`，files 依相對路徑排序，可為空陣列；`manifest.json` 為保留名稱，不列入內容清單。version 為 version 欄位空字串時 JSON 的 SHA-256；資料庫保存最終 JSON 原始位元組的 SHA-256。單檔上傳凍結整個 `workspace/`，版本必須包含剛寫入的檔案。
+
+files 建立的 `.alca`、`workspaces` 與版本屬於 coordinator；mode 維持 0700／0400，先清除複本繼承的來源 ACL，再只以指定成員 uid 的 ACL 授予 `.alca` 與 `workspaces` 穿越、版本目錄列舉及檔案讀取。`.alca/runs/` 與 `.alca/worker-state/` 另授本人讀寫及新增子目錄，worker 不對 coordinator 擁有的 `.alca` 做 chmod。其他成員與群組不新增權限。attempt 放在 `.alca/runs/<run_id>/<attempt_id>/`；程序識別與已停止收據放在 `.alca/worker-state/`，0600 並同步落盤，世代與 pid 啟動時間一起比對。

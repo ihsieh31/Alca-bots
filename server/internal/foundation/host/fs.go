@@ -169,3 +169,8 @@ func copyFile(ctx context.Context, src, dst string, srcInfo os.FileInfo) (retErr
 	}
 	return nil
 }
+
+// MemberAccess 與 Clone 由同一個檔案系統依賴提供，方便單元測試替換 OS 權限操作。
+func (osFS) MemberAccess(ctx context.Context, path string, uid uint32, writable bool) error {
+	return MemberAccess(ctx, path, uid, writable)
+}

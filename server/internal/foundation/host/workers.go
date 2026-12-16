@@ -116,6 +116,8 @@ func supportedLoginEngine(engine string) (string, bool) {
 }
 
 type workerStartParams struct {
+	UserID           string          `json:"user_id"`
+	ManifestSHA256   string          `json:"manifest_sha256"`
 	RunID            string          `json:"run_id"`
 	AttemptID        string          `json:"attempt_id"`
 	InputSnapshotID  string          `json:"input_snapshot_id"`
@@ -139,6 +141,9 @@ func (p workerStartParams) fingerprint() (string, error) {
 func validateWorkerStartParams(p workerStartParams) error {
 	if !safePathComponent(p.RunID) || !safePathComponent(p.AttemptID) || !safePathComponent(p.InputSnapshotID) {
 		return invalidRequest("errors.invalid_attempt_reference")
+	}
+	if !validSHA256(p.ManifestSHA256) {
+		return invalidRequest("errors.invalid_manifest_sha256")
 	}
 	if !safePathComponent(p.WorkspaceVersion) {
 		return invalidRequest("errors.invalid_workspace_version")
@@ -179,6 +184,7 @@ func (r workerStartResult) terminal() bool {
 }
 
 type workerCancelParams struct {
+	UserID    string `json:"user_id"`
 	RunID     string `json:"run_id"`
 	AttemptID string `json:"attempt_id"`
 }
@@ -188,6 +194,7 @@ type workerCancelResult struct {
 }
 
 type workerLoginParams struct {
+	UserID  string `json:"user_id"`
 	Engine  string `json:"engine"`
 	LoginID string `json:"login_id"`
 }
@@ -390,6 +397,8 @@ func (c *workerClient) Spawn(ctx context.Context, spec SpawnSpec) (Process, erro
 		ctx = context.Background()
 	}
 	params := workerStartParams{
+		UserID:           spec.Member.UserID,
+		ManifestSHA256:   spec.ManifestSHA256,
 		RunID:            spec.RunID,
 		AttemptID:        spec.AttemptID,
 		InputSnapshotID:  spec.InputSnapshotID,
@@ -472,7 +481,9 @@ func (c *workerClient) Status(ctx context.Context, identity WorkerIdentity) (Wor
 		deadline = d
 	}
 	_ = conn.SetDeadline(deadline)
-	frame, err := c.request(ctx, conn, reqID, string(rpc.MethodWorkerStatus), nil)
+	frame, err := c.request(ctx, conn, reqID, string(rpc.MethodWorkerStatus), struct {
+		UserID string `json:"user_id"`
+	}{identity.UserID})
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return WorkerStatus{}, err
@@ -523,7 +534,7 @@ func (c *workerClient) StopAttempt(ctx context.Context, identity WorkerIdentity,
 		deadline = d
 	}
 	_ = conn.SetDeadline(deadline)
-	frame, err := c.request(ctx, conn, reqID, string(rpc.MethodWorkerCancel), workerCancelParams{RunID: runID, AttemptID: attemptID})
+	frame, err := c.request(ctx, conn, reqID, string(rpc.MethodWorkerCancel), workerCancelParams{UserID: identity.UserID, RunID: runID, AttemptID: attemptID})
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return err
@@ -568,7 +579,7 @@ func (c *workerClient) StartLogin(ctx context.Context, identity WorkerIdentity, 
 		_ = conn.Close()
 		return nil, workerUnavailable("errors.worker_unavailable")
 	}
-	encoded, err := json.Marshal(workerLoginParams{Engine: normalized, LoginID: loginID})
+	encoded, err := json.Marshal(workerLoginParams{UserID: identity.UserID, Engine: normalized, LoginID: loginID})
 	if err != nil {
 		_ = conn.Close()
 		return nil, invalidRequest("errors.invalid_request")
