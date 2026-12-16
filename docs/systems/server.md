@@ -4,7 +4,7 @@
 
 ## M1 的部署
 
-M1 就用最終的帳號模型：`alcad` 以 `_alca` 執行；`alca-helper` 是唯一的 root 程序，負責建帳號、設 ACL、啟動與停止成員 worker；引擎由各成員自己的 worker 以成員 uid 開。之後的階段加新的 helper 操作與新的部署元件；這套邊界屬於[核心機制](../STAGES.md#核心機制)，改動既有行為要先經使用者核准。
+M1 就用最終的帳號模型：`alcad` 以 `_alca` 執行；`alca-helper` 是唯一的 root 程序，負責建帳號、設 ACL、啟動與停止成員 worker；引擎由各成員自己的 worker 以成員 uid 開。對外 HTTPS 由 Tailscale Serve 轉到 gateway 的 127.0.0.1 listener，不用 `tsnet` 或 node binding；`alca-sessiond`、ego lite、沙盒與 Web Push 留到 M5。之後的階段加新的 helper 操作與新的部署元件；這套邊界屬於[核心機制](../STAGES.md#核心機制)，改動既有行為要先經使用者核准。M0 選定引擎與核准見 [DECISIONS](../DECISIONS.md#階段切換與-M0-選定引擎)。
 
 1. 安裝程式建立 `_alca` 服務帳號，用 LaunchDaemon 啟動 `alcad`（`_alca`，KeepAlive）與 `alca-helper`（root）。只有 `_alca` 持有應用 SQLite、vault 與 audit；成員的引擎登入資料由各成員帳號或 vault 保存。
 2. 主機管理者在終端機以 `alcad` 的 control socket 建立擁有者（`bootstrap.create_owner`），取得擁有者的一次性開通碼。
@@ -63,7 +63,7 @@ Server App 逐項檢查並引導完成：
    1. store 開啟資料庫、完整性檢查、遷移；
    2. 基礎層 → 領域層（依層次 1 → 6）→ 邊界層，依序建立並注入；
    3. 各模組從自己的資料表恢復狀態（identity 補做 provisioning 的帳號、orchestrator 標記 interrupted、sharing 補做未公開的交付、scheduler 計算下次觸發、sandbox 與 browser 對帳）；成員 worker 不在這裡啟動，有工作才由 helper 啟動；
-   4. gateway 加入 tailnet 並開始監聽。
+   4. gateway 開始監聽 loopback，由 Tailscale Serve 提供對外 HTTPS（完整平台的 tsnet 監聽留到後續階段）。
 3. 主控台帳號登入後，launchd 啟動 `alca-sessiond`；alcad 偵測到後開放沙盒與瀏覽器功能。
 
 關閉順序相反；alcad 收到 SIGTERM 時停止接受新執行，等待執行中的回合最多 30 秒，其餘標記 interrupted。

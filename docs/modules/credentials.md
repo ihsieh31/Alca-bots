@@ -57,6 +57,8 @@ Check(ctx, id) (Status, error)                                          // 驗�
 - 引擎回報認證錯誤時，engine 呼叫 `Check` 並更新狀態；狀態變成 `expired` 時通知擁有者重新登入。
 - 每日檢查一次 API key 是否有效。
 
+M1 只記錄 Claude 訂閱並在 engine 回報 `auth_expired` 時呼叫 `MarkExpired`；登入 URL 與貼回的 code 不入 DB 或 log，固定 10 分鐘逾期，重啟後未完成的登入只能重新開啟，不假裝續接 PTY。設定檔與 vault 皆不存 API key（M1 未啟用）；每次請求固定內容的 token 預算由 contextpack 在 [GOALS §8.6](../GOALS.md#86-每次請求的固定內容) 把關。
+
 ## 擴充點
 - 新的供應商：加一種 `kind`，並在 llmproxy 的供應商表與 engine 的 Plan 表各加一列。
 

@@ -14,7 +14,7 @@
 
 ## M1 啟用的事件
 
-M1：Identity 的 `user.created`（files 建家目錄、bots 建預設 bot）、`user.disabled`（orchestrator 取消該成員的 run）、`device.revoked`（gateway 關閉串流）；Messaging 的 `message.created` 喚醒 Orchestrator 與 Gateway；Orchestrator 的 `run.state_changed`、`run.event` 更新 Gateway；Sharing 的 `access.requested`、`access.resolved` 與 files 的 `file.delivered` 更新收件匣；`audit.appended` 推給被記錄的成員。M4 啟用 bot 自動等待時，Orchestrator 才訂閱 `access.resolved`，只是新增訂閱者，不改事件內容。下表同時列出它們後續可新增的訂閱者；測試依啟用流程核對發佈點與實際訂閱，重要狀態一律從擁有者補查。
+M1 實際啟用的配對如下表；「完整平台」欄保留未来发展用的訂閱者，組裝測試只比對 M1：identity 發 `user.created`（files、bots）、`user.disabled`（orchestrator）、`device.paired` 與 `device.revoked`（gateway）；bots 發 `bot.created`（gateway）；messaging 發 `room.created`、`room.updated`（gateway）及 `message.created`（orchestrator、gateway）；orchestrator 發 `run.state_changed`、`run.event`（gateway）；files 發 `file.delivered`（gateway）；sharing 發 `access.requested`、`access.resolved`（gateway）；credentials 發 `credential.added`、`credential.status_changed`（gateway）；governance 發 `policy.changed`（orchestrator、gateway）；audit 發 `audit.appended`（gateway）。identity 在 M1 不訂閱 `run.state_changed`（run token 未啟用），orchestrator 在 M1 不訂閱 `access.resolved`；M4 才加入後者，只新增訂閱者，不改事件內容。下表同時列出未來可新增的訂閱者；測試依 M1 核對發佈點與實際訂閱，重要狀態一律從擁有者補查。事件遺失以 1 秒訊息補掃、5 秒帳號／home／主 bot／交付／收據補查及前景 15 秒 UI 快照補查追上，用 timer 與可注入的 clock，不用忙迴圈。
 
 ## 怎麼檢查
 | 檢查 | 位置 | 失敗的情況 |
@@ -26,7 +26,7 @@ M1：Identity 的 `user.created`（files 建家目錄、bots 建預設 bot）、
 | 模組文件 | `server/tools/archcheck`（CI） | `docs/modules/*.md` 的「事件」一節列出的發出與訂閱，必須和本表相同（gateway 的文件引用本表，不另列） |
 
 ## 欄位
-每個事件都帶：`id`、`ts`、`type`、`user_ids`（相關使用者，供 gateway 分流與 notify 判斷）。下表列出其餘欄位。
+每個事件都帶：`id`、`ts`、`type`、`user_ids`（相關使用者，供 gateway 分流與 notify 判斷）。下表列出其餘欄位；`Envelope` 與型別化 payload 分離，payload 以 `json.RawMessage` 保存。M1 完整啟用集合與訂閱者見上一節，下表「訂閱者」是完整平台的最终结果；archcheck 與組裝測試依 M1 子集驗證，不把 M4／M5 的訂閱者算進去。`run.event` 的 `engine_event` 是巢狀的 C1 `protocol.AttemptEvent` JSON：`{"run_id":"…","attempt_id":"…","seq":0,"event":{…}}`（`event` 使用 `protocol.EngineEvent` 只序列化本表認得的欄位）；`run_id`、`attempt_id` 只出現在巢狀物件，外層事件欄位不加 attempt。
 
 | 事件 | 發出者 | 欄位 | 訂閱者 |
 |---|---|---|---|

@@ -51,5 +51,7 @@ homes/<name>/                       屬於 alca-<name>，0700；_alca 有 ACL �
 ## 邏輯路徑
 API、MCP 工具、UI 使用「邏輯路徑」，以區域開頭：`workspace/...`、`library/private/...`、`library/team/...`、`inbox/...`。files 的 `Resolve` 把邏輯路徑轉成主機路徑，並確認結果在家目錄內。
 
+M1 只使用 `workspace/`、`library/`、`inbox/`；不接受 client 的主機絕對路徑。`PUT /files?path=<logical>` 用 `application/octet-stream`、單檔 ≤ 100MB，不可上傳 `inbox/` 或 `.alca/`。`workspace/` 上傳完成時由 files 以內容產生不可變的 frozen version，回 `FileEntry.workspace_version`；引擎只拿這個版本，啟動前與回合後核對 manifest，不能用 `chmod` 對 live workspace 冒充版本固定。交付從 Request 回傳的 Delivery manifest 選擇，`GET /deliveries/{id}?name=<顯示名>` 一次回一個檔案。
+
 ## TEAM.md
 `ALCA_DATA/homes/_team/TEAM.md`，由管理員在 UI 編輯，所有 bots 的指令檔都會帶入。

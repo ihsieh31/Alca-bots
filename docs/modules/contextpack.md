@@ -7,6 +7,8 @@
 ## 職責
 為每次執行組裝「引擎要讀的東西」：工作目錄裡的指令檔（`AGENTS.md`、`CLAUDE.md`）、這次回合的輸入、附加的系統提示，以及平台 skills 的掛載。並負責讓「每次請求都會帶的固定內容」維持在 [GOALS §8.6](../GOALS.md#86-每次請求的固定內容) 的預算內。
 
+M1 的 contextpack **不擁有資料表**、不掛 MCP server、不帶 run token；`Build` 回傳的 Snapshot 由 orchestrator 保存到自己的表，固定完整的 bot/persona/USER/TEAM/指令內容，不只記版本號。第一次 attempt 建立前 CAS 寫入，續跑只讀原 Snapshot，不重新 Build；固定 4 個平台工具定義、`tools/list` 與詳細說明都留到完整平台。Web UI 首次載入 JS＋CSS gzip ≤ 200KB。
+
 ## 擁有的資料
 - 無資料表。
 - 平台規則範本與平台 skills 放在 `skills/`（repo）→ 安裝到 `ALCA_ROOT/skills/`（唯讀）。
@@ -61,7 +63,7 @@ type ToolCatalog interface {             // mcp 實作，見 modules/mcp.md 的�
 |---|---|---|
 | 平台規則 | contextpack 的範本 | 只寫規則；範本改動時 CI 量測 |
 | 工具目錄 | mcp 的 `Catalog` | 只列名稱與一句話；Composio 只列 toolkit |
-| 平台 MCP 工具定義 | mcp 的 `tools/list`（4 個工具） | 固定 4 個，與接上多少工具無關 |
+| 平台 MCP 工具定義 | mcp 的 `tools/list`（4 個工具，M1 未掛） | 固定 4 個，與接上多少工具無關；M1 不帶工具定義，詳細說明放在 `tool.describe` 才讀得到的地方 |
 | 平台 skills 的描述 | `ALCA_ROOT/skills/*/SKILL.md` 的 name 與 description | 引擎只預先載入 name 與 description，內文要用時才讀；description 一句話（≤ 60 tokens） |
 
 - **每段內容只出現一次**：平台規則、工具目錄、身分只寫在指令檔。`AppendPrompt` 只放指令檔沒有、這次執行才有的內容（例如 guest 模式的提問者是誰）；沒有就不帶。

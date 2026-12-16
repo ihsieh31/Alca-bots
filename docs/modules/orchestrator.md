@@ -46,7 +46,7 @@ orchestrator 只做**排程與串接**：它擁有 run、觸發游標、嘗試�
 
 ## M1 的狀態與提交順序
 
-M1 在同一筆交易保存 `room_cursor(room_id, last_seq)`、對應的 run 與 `trigger_seq`。run 以 `(trigger_message_id, bot_id)` 唯一。啟動前由 contextpack 寫好輸入快照（觸發訊息、可讀範圍、工作區版本），orchestrator 只存它的 ID 與新的 `attempt_id`；只有目前嘗試的事件會採納。訊息、最終回覆與狀態恢復由 [DELIVERY §3](../DELIVERY.md#3-每個-run-讀哪份輸入) 定義。續跑以使用者的請求鍵去重；取消意圖提交後由 worker 收尾，與最終回覆按同一 run 序列化。
+M1 在同一筆交易保存 `room_cursor(room_id, last_seq)`、對應的 run 與 `trigger_seq`。run 以 `(trigger_message_id, bot_id)` 唯一。啟動前由 contextpack 組好 Bundle，orchestrator 以 CAS 把完整 Snapshot JSON（bot/persona/USER/TEAM/指令內容，不只版本號）保存到自己的表，之後不可變；只存它的 ID 與新的 `attempt_id`，續跑讀原 Snapshot 不重新 Build。只有目前 attempt 的事件會採納。訊息、最終回覆與狀態恢復由 [DELIVERY §3](../DELIVERY.md#3-每個-run-讀哪份輸入) 定義。續跑以使用者的請求鍵去重；取消意圖提交後由 worker 收尾，與最終回覆按同一 run 序列化。
 
 每個 run 記 `owner_user_id`（觸發者），讀取時只對擁有者可見，別人得到「不存在」。排隊依 governance 的 `max_concurrent_runs` 與每人輪流。M1 的人對人交付全在 Sharing，orchestrator 不參與；請求者拿到檔案後從原房間送出下一則工作，走一般的訊息流程。核准後自動叫 bot 續跑在 M4 以新的等待意圖表加入，見 [DELIVERY §4](../DELIVERY.md#4-成員之間人請人批人下載)。
 
@@ -78,8 +78,8 @@ ListRuns(ctx, by Principal, filter) ([]Run, error)
 `GuestRunSpec`、`AdminRunSpec` 是 orchestrator 自己的型別（要執行的 bot、房間、工作目錄、模式）。sharing 定義 `GuestRunner`、`AdminRunner` 用自己的 `GuestContext`、`AdminContext`；`cmd/alcad` 的轉接函式把兩邊的型別對應起來，所以 orchestrator 不必匯入 sharing。
 
 ## 事件
-- 發出：`run.state_changed`、`run.event`（串流）、`task.created`、`task.completed`、`chain.halted`
-- 訂閱：`message.created`、`approval.requested`、`approval.resolved`、`approval.expired`、`access.resolved`、`task.completed`、`schedule.fired`、`browser.handoff_done`、`user.disabled`（取消該使用者的執行）、`policy.changed`（重新讀取上限）
+- M1 發出：`run.state_changed`、`run.event`；M1 訂閱：`message.created`（喚醒）、`user.disabled`（取消該使用者的 run）、`policy.changed`（重新讀取上限）。
+- 完整平台保留：發出 `task.created`、`task.completed`、`chain.halted`；訂閱 `approval.*`、`access.resolved`（M4）、`task.completed`、`schedule.fired`、`browser.handoff_done`。完整欄位與訂閱者見 [contracts/events.md](../contracts/events.md#m1-啟用的事件)。`run.event` 的 `engine_event` 是巢狀 `protocol.AttemptEvent`，外層不加 attempt 欄位。
 
 ## 需要注入的介面
 - 基礎 run 直接使用已列的下層模組。啟用自動檔案交接時定義窄的 `AccessRequests`：以固定 key 建立／取得請求，以及讀取其終態與交付參照。在 `cmd/alcad` 轉接 Sharing；本模組不直接匯入它或讀其表。

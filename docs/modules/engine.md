@@ -7,6 +7,21 @@
 
 先實作 M0 選定且驗過登入、限制及續接的一個 adapter。由 [成員 worker](../contracts/rpc.md#成員-worker)（有工作才由 alca-helper 以成員帳號啟動）啟動引擎，將本 run 的快照材料和該次嘗試的指令目錄傳給 adapter，事件帶 run／attempt ID。worker 回報取消是否已收完程序，並在失去 coordinator 時收回該程序組；checkpoint 只提供給已經授權續跑的同一 run。新增 adapter 與啟用後面工具時，各自重驗對應 [SPIKES](../SPIKES.md)；新 adapter 只是多一份實作，不改 Plan、Supervisor 與正規化事件。
 
+M0 選定引擎是 Claude Code，[真機報告](../../verify/reports/2026-12-16T155957Z-f74fca4.md) 五項全數 PASS；版本與 sha256 固定在 `version.json`。M1 沿用 M0 實測的 strict read-only：
+
+```
+claude -p --input-format stream-json --output-format stream-json --verbose
+       --model <model> [--resume <session_id>]
+       --permission-mode dontAsk
+       --allowedTools Read,Grep,Glob
+       --restricted --strict-mcp-config
+       [--append-system-prompt <Bundle.AppendPrompt，空的就不帶>]
+```
+
+- `--allowedTools Read,Grep,Glob`、`--restricted` 加上樣本檔 0444、工作區外目錄 0700 是 M0 實測過的唯讀限制；`--strict-mcp-config` 不讀使用者設定。**M1 不帶** `--mcp-config`、`--settings`、`--permission-prompt-tool`，不掛尚不存在的 MCP server、run token 或 policy 核准工具，不以成功的假實作代替 `not_available`。
+- 引擎程序以成員 uid 的 worker 啟動，每次回合結束就結束程序（閒置 0 秒，≤ 120 秒目標）；跨 run 不共用熱程序，避免輸入混用。checkpoint 以 owner＋run＋attempt＋snapshot＋workspace_version 綁定，只提供給已授權續跑的同一 run。
+- 本節是 M1 實際行為；下方 Claude Code／Codex 轉接器、Plan 表格與 120 秒熱程序是完整平台設計，保留做為未來新增引擎與工具的擴充點，不視為 M1 已啟用。
+
 ## 職責
 決定這次執行用哪個引擎與哪份憑證（Plan）；以成員的系統帳號啟動、管理、回收引擎程序（Supervisor）；把不同引擎的輸出轉成同一套正規化事件（Adapter）。
 

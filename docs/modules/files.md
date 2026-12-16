@@ -6,6 +6,8 @@
 ## 職責
 管理每位使用者的家目錄配置與檔案操作：建立家目錄、解析邏輯路徑、讀寫與上傳下載、APFS 複製、投遞到 inbox、建立 git worktree、檔案索引。
 
+M1 的上傳是 `PUT /api/v1/files?path=<logical>`，body 用 `application/octet-stream`、單檔 ≤ 100MB；`workspace/` 上傳完成時以內容位址建立不可變的 frozen version 並回含 `workspace_version` 的 `FileEntry`，引擎只拿這個版本，`chmod` 不算固定（[Client API](../contracts/client-api.md#m1-的手機-web-契約)）。`GET /deliveries/{id}?name=<manifest中的顯示名>` 一次回一個依 `Delivery.files` manifest 選擇的檔案。首次載入 Web UI 的 JS＋CSS gzip ≤ 200KB。
+
 ## 擁有的資料
 ```
 file_index(user_id, path, size, mtime, sha256, area[workspace|library_private|library_team|inbox], indexed_at)

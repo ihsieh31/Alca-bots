@@ -1,7 +1,7 @@
 # gateway
 
 > 層：L3 邊界層 ｜ 套件：`server/internal/edge/gateway`
-> 匯入：全部 L2 模組（只呼叫公開介面）、L1 ｜ 對外：tsnet 的 443
+> 匯入：全部 L2 模組（只呼叫公開介面）、L1 ｜ 對外：M1 是 loopback listener（由 Tailscale Serve 轉 HTTPS），完整平台再加 tsnet 的 443
 
 ## M1 的實作
 
@@ -22,7 +22,7 @@ event_log(user_id, ev_seq, ts, type, payload_json)      -- 客戶端補齊用，
 - `GET /api/v1/handoff/{id}/stream`：登入接手畫面的 WebSocket（轉給 browser）。
 
 ## 事件
-- 訂閱：[contracts/events.md](../contracts/events.md) 訂閱者欄列有 gateway 的每個事件，依 `user_ids` 轉成客戶端事件。清單以該表為準，這裡不另列。
+- 訂閱：[contracts/events.md](../contracts/events.md#m1-啟用的事件) 的 M1 配對（identity、bots、messaging、orchestrator、files、sharing、credentials、governance、audit 發出的事件），依 `user_ids` 轉成客戶端事件。清單以該表為準，這裡不另列，且不把 M4／M5 的訂閱者算進 M1。
 - 發出：—
 
 ## 實作的介面
@@ -32,8 +32,8 @@ event_log(user_id, ev_seq, ts, type, payload_json)      -- 客戶端補齊用，
 ## 運作方式
 
 ### 網路
-- 以 `tsnet` 加入 tailnet，主機名 `alca`，憑證由 Tailscale 自動簽發。
-- 監聽只在 tsnet 上；本機的 MCP 與模型代理由其他邊界層監聽在 127.0.0.1。
+- M1：監聽 127.0.0.1 的 gateway，由伺服器主機上的 Tailscale Serve 轉成 tailnet HTTPS，與 Web UI／API／NDJSON 串流同源 Cookie；不用 `tsnet`、node binding、Bearer 或 WebSocket。本機的 MCP 與模型代理是完整平台的邊界層，M1 不啟用。
+- 完整平台再加入 `tsnet` 加入 tailnet（主機名 `alca`、Tailscale 自動簽發憑證）與 WebSocket／事件重播；那些都是新增路由與傳輸，不改 M1 的路由與認證。
 
 ### 驗證
 每個請求：

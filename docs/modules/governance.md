@@ -28,8 +28,7 @@ Prices: List / Set
 ```
 
 ## 事件
-- 發出：`policy.changed`、`budget.threshold`（80% 與 100%）
-- 訂閱：—
+- M1 發出：`policy.changed`（orchestrator、gateway）；M1 訂閱：無。完整平台保留發出 `budget.threshold`（80% 與 100%，M3），見 [contracts/events.md](../contracts/events.md#m1-啟用的事件)。
 
 ## 運作方式
 

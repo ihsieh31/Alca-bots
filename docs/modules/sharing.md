@@ -55,8 +55,7 @@ CanRead(ctx, p Principal, ownerID, path) (bool, Reason)
 ```
 
 ## 事件
-- 發出：`access.requested`、`access.resolved`、`grant.revoked`、`guest.answered`
-- 訂閱：—
+- M1 發出：`access.requested`、`access.resolved`（gateway 更新收件匣）；M1 訂閱：無。完整平台保留發出 `grant.revoked`、`guest.answered`，完整訂閱者見 [contracts/events.md](../contracts/events.md#m1-啟用的事件)；orchestrator 在 M1 不訂閱 `access.resolved`。
 
 ## 需要注入的介面
 ```go

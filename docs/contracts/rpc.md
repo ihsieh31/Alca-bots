@@ -2,6 +2,8 @@
 
 本機程序之間都用 unix socket，訊息格式是長度前綴的 JSON（4 bytes 大端序長度 + JSON）。請求帶 `id`、`method`、`params`；回應帶 `id`、`result` 或 `error{code, message}`。
 
+命名規則：`params.name` 一律是自訂的短名稱（未加前綴的 `name`），例如 `b`、`alice`。helper 自己組出 OS 帳號 `alca-<name>`、服務名稱、socket 目錄與 LaunchDaemon 標籤；呼叫端不得傳入 `alca-b` 或重複加上 `alca-` 前綴。`user.create` 與 `user.disable` 皆依此規則；重送同 `name` 是冪等。
+
 ## 成員 worker
 
 每位成員一個 `alcad worker`，執行在該成員的 uid 下；有工作或登入時才由 alca-helper 的 `worker.ensure` 啟動，閒置 120 秒自行退出（部署見 [server.md](../systems/server.md#成員帳號與-worker)）。引擎、訂閱登入指令與 git 都由 worker 執行，helper 不代開。`bundle` 寫進該次嘗試自己的私有目錄，不寫回共用工作區。每位成員的 socket 目錄由 helper 建立且限制連線者；Coordinator 以 Identity 記的 `unix_uid` 驗證 worker，worker 驗證對端是 `_alca`。RPC 只傳選定 adapter 可以辨識的參照；worker 依自己配置解析工作區，不由其他使用者或模型決定 OS 身分或啟動參數。
@@ -19,7 +21,7 @@ socket：`/var/run/alca/helper.sock`（root 擁有，只允許 `_alca` 連線，
 
 | method | params | result | 說明 |
 |---|---|---|---|
-| `user.create` | name | uid, home | 冪等。建立 `alca-<name>`（隱藏、不可登入、群組 alca-users）、家目錄 0700 與 `_alca` 的 ACL、worker socket 目錄（`alca-<name>:_alca` 0750），寫入並載入該成員的 worker 服務設定（不自動啟動、不常駐）。已存在且設定一致時回原 uid |
+| `user.create` | name（未加前綴） | uid, home | 冪等。建立 `alca-<name>`（隱藏、不可登入、群組 alca-users）、家目錄 0700 與 `_alca` 的 ACL、worker socket 目錄（`alca-<name>:_alca` 0750），寫入並載入該成員的 worker 服務設定（不自動啟動、不常駐）。已存在且設定一致時回原 uid |
 | `user.disable` | name | — | 停止 worker、停用帳號登入與 worker 服務；家目錄保留 |
 | `user.delete` | name, archive_to | — | 封存家目錄後刪除帳號 |
 | `acl.set` | path, entries | — | 只接受 `ALCA_DATA` 下的路徑 |

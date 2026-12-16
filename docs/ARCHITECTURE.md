@@ -1,12 +1,12 @@
 # Alca-bots 系統架構總覽
 
-> 版本：v0.3（2026-12-15）　狀態：規劃完成，待 M0 驗證
+> 版本：v0.4（2026-12-17）　狀態：M0 真機五項全數 PASS，M1 已核准開工
 > 這份是**總覽**：系統怎麼切、伺服器怎麼分層、模組之間怎麼互動、有哪些共通機制。
 > 每個模組的細節在 [`modules/`](./modules/)，模組之間的介面在 [`contracts/`](./contracts/)，各可部署單位在 [`systems/`](./systems/)。閱讀順序見 [docs/README.md](./README.md)。
 
 ---
 
-> 本文件描繪完整平台。各階段實作哪些模組見 [STAGES](./STAGES.md)；M1 起就是多人架構，模組第一次出現就照本頁與模組文件的最終設計做，之後要改就在同一個 PR 帶上遷移與測試改完，核心機制的改動要使用者核准（[一次做好](./STAGES.md#一次做好不是一次做完)）。M1 的多人部分與可靠性契約見 [DELIVERY](./DELIVERY.md)。
+> 本文件描繪完整平台。各階段實作哪些模組見 [STAGES](./STAGES.md)；M1 起就是多人架構，模組第一次出現就照本頁與模組文件的最終設計做，之後要改就在同一個 PR 帶上遷移與測試改完，核心機制的改動要使用者核准（[一次做好](./STAGES.md#一次做好不是一次做完)）。M1 的多人部分與可靠性契約見 [DELIVERY](./DELIVERY.md)。M0 報告與核准見 [DECISIONS 的階段切換](./DECISIONS.md#階段切換與-M0-選定引擎)。
 
 ## 1. 系統一覽
 
@@ -269,7 +269,7 @@ L1       store   bus   audit   vault   host
 
 模型每次請求都會帶上指令檔、附加提示與工具定義。平台產生的這部分（平台規則、工具目錄、平台 MCP 工具定義、平台 skills 描述）有 token 預算（[GOALS §8.6](./GOALS.md#86-每次請求的固定內容)），由兩個機制維持：
 
-1. **工具說明按需載入**：引擎只掛 alca 一個 MCP server，`tools/list` 固定只有搜尋、說明、呼叫（與 Claude Code 的權限）幾個小工具；指令檔的工具目錄只列名稱與一句話，Composio 只列 toolkit；bot 要用某個工具時才經 `tool.describe` 讀完整說明，`tool.call` 只執行讀過說明的工具。負責模組：mcp（目錄、說明、呼叫）、connectors（Composio 目錄與搜尋）。見 [modules/mcp.md](./modules/mcp.md)、[DECISIONS D18](./DECISIONS.md)。
+1. **工具說明按需載入**：完整平台的引擎只掛 alca 一個 MCP server，`tools/list` 固定只有搜尋、說明、呼叫（與 Claude Code 的權限）幾個小工具；指令檔的工具目錄只列名稱與一句話，Composio 只列 toolkit；bot 要用某個工具時才經 `tool.describe` 讀完整說明，`tool.call` 只執行讀過說明的工具。M1 不掛 MCP server、不帶 run token；Claude Code 以 M0 實測的 strict read-only 旗標執行，詳細說明放在 `tool.describe` 才讀得到的地方。負責模組：mcp（目錄、說明、呼叫）、connectors（Composio 目錄與搜尋）。見 [modules/mcp.md](./modules/mcp.md)、[modules/engine.md](./modules/engine.md#m1-的-adapter)、[DECISIONS D18](./DECISIONS.md)。
 2. **組裝時量測**：contextpack 組裝時計算各段的估算 token 數，每段內容只出現一次；CI 的快照測試在超過上限時失敗。負責模組：contextpack。見 [modules/contextpack.md](./modules/contextpack.md#固定內容的預算)。
 
 ### 6.10 可觀測性
@@ -298,6 +298,8 @@ L1       store   bus   audit   vault   host
 ---
 
 ## 8. 部署與程序
+
+M1 只啟動 `alcad`、`alca-helper` 與按需的成員 worker；`alca-sessiond`、ego lite、沙盒容器留到 M5。M1 的 HTTPS 由伺服器主機上的 Tailscale Serve 轉到 gateway 的 loopback listener，不用 `tsnet` 或 node binding。
 
 | 程序 | 執行身分 | 常駐 | 記憶體目標 |
 |---|---|---|---|

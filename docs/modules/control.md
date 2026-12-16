@@ -20,12 +20,13 @@ config.get / config.set                                                alca.toml
 
 ## 事件
 - 發出：—
-- 訂閱：`browser.instance_started`、`browser.instance_stopped`（更新瀏覽器實例數指標）
+- M1 訂閱：無。完整平台保留訂閱 `browser.instance_started`、`browser.instance_stopped`（更新瀏覽器實例數指標，M5），見 [contracts/events.md](../contracts/events.md#m1-啟用的事件)。
 
 ## 運作方式
 - socket 權限：群組 `admin`（macOS 管理員）可連，對端以 `getpeereid` 確認。
+- M1 只啟用 `bootstrap.status`、`bootstrap.create_owner`、`health` 與 `logs.tail`；`bootstrap.tailnet_login` 由 Tailscale Serve 取代，`backup.*`、`upgrade.*`、`config.*` 留到 M5／M6，未啟用操作回 `not_available`，不用成功的假實作代替。
 - **首次設定**：
-  1. tsnet 登入：回傳 Tailscale 登入網址；
+  1. M1 由伺服器管理者先設定 Tailscale Serve 指向 gateway 的 loopback listener；control 不回 tsnet 登入網址。
   2. 建立擁有者帳號：呼叫 `identity.CreateUser` 並 `IssuePairCode(invite)`，把邀請碼回給 Server App 顯示。
 - **備份**：
   - store 的一致性快照；
