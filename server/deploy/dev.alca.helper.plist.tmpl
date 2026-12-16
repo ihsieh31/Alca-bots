@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- 安裝時把 {{ALCA_ROOT}}、{{ALCA_DATA}}、{{SERVICE_UID}} 換成實際值，安裝到
+     /Library/LaunchDaemons/dev.alca.helper.plist。helper 是唯一的 root 常駐程序。 -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>dev.alca.helper</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>{{ALCA_ROOT}}/bin/alca-helper</string>
+		<string>-socket</string>
+		<string>/var/run/alca/helper.sock</string>
+		<string>-root</string>
+		<string>{{ALCA_DATA}}</string>
+		<string>-service-uid</string>
+		<string>{{SERVICE_UID}}</string>
+	</array>
+	<key>UserName</key>
+	<string>root</string>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ProcessType</key>
+	<string>Background</string>
+	<key>StandardOutPath</key>
+	<string>/var/log/alca/helper.log</string>
+	<key>StandardErrorPath</key>
+	<string>/var/log/alca/helper.err.log</string>
+</dict>
+</plist>

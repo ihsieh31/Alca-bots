@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- 每位成員一份，由 alca-helper 的 user.create 寫入
+     /Library/LaunchDaemons/dev.alca.worker.{{NAME}}.plist 並載入（不自動啟動）。
+     {{NAME}} 是未加前綴的短名稱，{{ALCA_ROOT}} 是安裝根目錄。 -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>dev.alca.worker.{{NAME}}</string>
+	<key>UserName</key>
+	<string>alca-{{NAME}}</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>{{ALCA_ROOT}}/bin/alcad</string>
+		<string>worker</string>
+		<string>-member</string>
+		<string>{{NAME}}</string>
+		<string>-config</string>
+		<string>{{ALCA_ROOT}}/alca.toml</string>
+	</array>
+	<key>RunAtLoad</key>
+	<false/>
+	<key>KeepAlive</key>
+	<false/>
+	<key>ProcessType</key>
+	<string>Background</string>
+</dict>
+</plist>
