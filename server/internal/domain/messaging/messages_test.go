@@ -7,7 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"sort"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -110,35 +113,43 @@ func (f *fakeWorkspaces) FreezeWorkspace(_ context.Context, p protocol.Principal
 	return workspace, nil
 }
 
-type eventRecorder struct {
-	mu     sync.Mutex
-	events []bus.Event
+type publishRecord struct {
+	event       bus.Event
+	goroutineID int
 }
 
-func (r *eventRecorder) handle(_ context.Context, ev bus.Event) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.events = append(r.events, ev)
+// recordingPublisher 記錄呼叫 Publish 的 goroutine 與順序，再交給真的 bus.Client 驗證登記表。
+type recordingPublisher struct {
+	next    *bus.Client
+	mu      sync.Mutex
+	records []publishRecord
 }
 
-func (r *eventRecorder) snapshot() []bus.Event {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return append([]bus.Event(nil), r.events...)
+func (p *recordingPublisher) Publish(ctx context.Context, ev bus.Event) error {
+	p.mu.Lock()
+	p.records = append(p.records, publishRecord{event: ev, goroutineID: currentGoroutineID()})
+	p.mu.Unlock()
+	return p.next.Publish(ctx, ev)
 }
 
-func (r *eventRecorder) waitCount(t *testing.T, want int) []bus.Event {
-	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		events := r.snapshot()
-		if len(events) >= want {
-			return events
-		}
-		time.Sleep(5 * time.Millisecond)
+func (p *recordingPublisher) snapshot() []publishRecord {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]publishRecord(nil), p.records...)
+}
+
+func currentGoroutineID() int {
+	var buf [64]byte
+	n := runtime.Stack(buf[:], false)
+	fields := strings.Fields(string(buf[:n]))
+	if len(fields) < 2 {
+		return 0
 	}
-	t.Fatalf("等待 %d 個事件逾時，目前 %d", want, len(r.snapshot()))
-	return nil
+	id, err := strconv.Atoi(fields[1])
+	if err != nil {
+		return 0
+	}
+	return id
 }
 
 type fixture struct {
@@ -147,7 +158,7 @@ type fixture struct {
 	db         *store.DB
 	bots       *fakeBots
 	workspaces *fakeWorkspaces
-	events     *eventRecorder
+	events     *recordingPublisher
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -163,15 +174,8 @@ func newFixture(t *testing.T) *fixture {
 	bots := newFakeBots()
 	workspaces := newFakeWorkspaces()
 	busInstance := bus.New()
-	recorder := &eventRecorder{}
-	if _, err := busInstance.For("gateway").Subscribe(
-		[]bus.EventType{bus.RoomCreated, bus.RoomUpdated, bus.MessageCreated},
-		recorder.handle,
-		bus.SubOptions{Capacity: 512},
-	); err != nil {
-		t.Fatalf("訂閱 gateway 事件: %v", err)
-	}
-	service := messaging.New(db, bots, workspaces, busInstance.For("messaging"))
+	recorder := &recordingPublisher{next: busInstance.For("messaging")}
+	service := messaging.New(db, bots, workspaces, recorder)
 	t.Cleanup(func() {
 		_ = busInstance.Close(ctx)
 		_ = db.Close()
@@ -587,68 +591,82 @@ func TestWorkspaceVersionMustBelongToOwner(t *testing.T) {
 func TestEventsPublishedAfterCommit(t *testing.T) {
 	fx := newFixture(t)
 	p := testPrincipal("usr_alice", "member")
-	room := fx.createRoom(t, "usr_alice", "room-create", "事件", "v1")
-	events := fx.events.waitCount(t, 1)
-	if events[0].Type != bus.RoomCreated {
-		t.Fatalf("第一個事件應為 room.created，實際 %s", events[0].Type)
+	callerGoroutine := currentGoroutineID()
+	assertPublished := func(t *testing.T, want int) []publishRecord {
+		t.Helper()
+		records := fx.events.snapshot()
+		if len(records) != want {
+			t.Fatalf("已發佈事件數 %d，期望 %d", len(records), want)
+		}
+		for i, record := range records {
+			if record.goroutineID != callerGoroutine {
+				t.Fatalf("第 %d 個事件 %s 在 goroutine %d 發佈，期望呼叫端 goroutine %d", i, record.event.Type, record.goroutineID, callerGoroutine)
+			}
+		}
+		return records
 	}
-	if len(events[0].UserIDs) != 1 || events[0].UserIDs[0] != "usr_alice" {
-		t.Fatalf("room.created user_ids=%v", events[0].UserIDs)
+
+	room := fx.createRoom(t, "usr_alice", "room-create", "事件", "v1")
+	records := assertPublished(t, 1)
+	if records[0].event.Type != bus.RoomCreated {
+		t.Fatalf("第一個事件應為 room.created，實際 %s", records[0].event.Type)
+	}
+	if len(records[0].event.UserIDs) != 1 || records[0].event.UserIDs[0] != "usr_alice" {
+		t.Fatalf("room.created user_ids=%v", records[0].event.UserIDs)
 	}
 
 	// 房間重送不重複發事件。
 	if _, err := fx.service.CreateRoom(fx.ctx, p, "room-create", "事件", "v1"); err != nil {
 		t.Fatal(err)
 	}
+	assertPublished(t, 1)
+
 	msg, err := fx.service.Post(fx.ctx, p, room.ID, protocol.NewMessage{ClientID: "m1", Text: "第一則"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	events = fx.events.waitCount(t, 2)
-	if events[1].Type != bus.MessageCreated {
-		t.Fatalf("第二個事件應為 message.created，實際 %s", events[1].Type)
+	records = assertPublished(t, 2)
+	if records[1].event.Type != bus.MessageCreated {
+		t.Fatalf("第二個事件應為 message.created，實際 %s", records[1].event.Type)
 	}
 	var payload bus.MessageCreatedEvent
-	if err := json.Unmarshal(events[1].Payload, &payload); err != nil {
+	if err := json.Unmarshal(records[1].event.Payload, &payload); err != nil {
 		t.Fatal(err)
 	}
 	if payload.RoomID != room.ID || payload.MessageID != msg.ID || payload.Author != "usr_alice" {
 		t.Fatalf("message.created payload 不符: %+v", payload)
 	}
 
-	// 指定新版本：先 room.updated 再 message.created。
+	// 指定新版本：同一個 goroutine 先同步呼叫 room.updated 的 Publish，再呼叫 message.created。
 	if _, err := fx.service.Post(fx.ctx, p, room.ID, protocol.NewMessage{ClientID: "m2", Text: "換版本", WorkspaceVersion: "v2"}); err != nil {
 		t.Fatal(err)
 	}
-	events = fx.events.waitCount(t, 4)
-	if events[2].Type != bus.RoomUpdated || events[3].Type != bus.MessageCreated {
-		t.Fatalf("換版本事件順序應為 room.updated、message.created，實際 %s、%s", events[2].Type, events[3].Type)
+	records = assertPublished(t, 4)
+	if records[2].event.Type != bus.RoomUpdated || records[3].event.Type != bus.MessageCreated {
+		t.Fatalf("換版本事件呼叫順序應為 room.updated、message.created，實際 %s、%s", records[2].event.Type, records[3].event.Type)
 	}
 
 	// 最終回覆也發 message.created。
 	if _, err := fx.service.PostFinal(fx.ctx, "usr_alice", room.ID, "run_1", "bot_main_alice", "完成"); err != nil {
 		t.Fatal(err)
 	}
-	events = fx.events.waitCount(t, 5)
-	if events[4].Type != bus.MessageCreated {
-		t.Fatalf("最終回覆應發 message.created，實際 %s", events[4].Type)
+	records = assertPublished(t, 5)
+	if records[4].event.Type != bus.MessageCreated {
+		t.Fatalf("最終回覆應發 message.created，實際 %s", records[4].event.Type)
 	}
 	var finalPayload bus.MessageCreatedEvent
-	if err := json.Unmarshal(events[4].Payload, &finalPayload); err != nil {
+	if err := json.Unmarshal(records[4].event.Payload, &finalPayload); err != nil {
 		t.Fatal(err)
 	}
 	if finalPayload.Author != "bot_main_alice" || len(finalPayload.Mentions) != 0 {
 		t.Fatalf("最終回覆事件 payload 不符: %+v", finalPayload)
 	}
 
-	// 重送不應再發事件。
+	// 重送不應再發事件；Publish 是同步呼叫，回傳後即可直接確認沒有新增。
 	if _, err := fx.service.PostFinal(fx.ctx, "usr_alice", room.ID, "run_1", "bot_main_alice", "完成"); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(50 * time.Millisecond)
-	if got := len(fx.events.snapshot()); got != 5 {
-		t.Fatalf("重送不應再發事件，事件總數 %d", got)
-	}
+	assertPublished(t, 5)
 }
 
 func TestMessagesLoadedTenThousandLatestFifty(t *testing.T) {

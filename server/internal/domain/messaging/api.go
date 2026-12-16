@@ -29,6 +29,11 @@ type Workspaces interface {
 	Workspace(context.Context, string, string) (protocol.Workspace, error)
 }
 
+// EventPublisher 是 messaging 發出事件所需的最小能力；由 bus.Client 實作。
+type EventPublisher interface {
+	Publish(context.Context, bus.Event) error
+}
+
 // workspaceFreezer 是 files.Library 額外提供的能力；CreateRoom 省略版本時用它取得
 // 預設空工作區的 frozen version，不把 files 的實作細節帶進 messaging。
 type workspaceFreezer interface {
@@ -56,11 +61,11 @@ type Service struct {
 	db         *store.DB
 	bots       MainBots
 	workspaces Workspaces
-	events     *bus.Client
+	events     EventPublisher
 }
 
 // New 建立 Service。
-func New(db *store.DB, bots MainBots, workspaces Workspaces, events *bus.Client) *Service {
+func New(db *store.DB, bots MainBots, workspaces Workspaces, events EventPublisher) *Service {
 	return &Service{db: db, bots: bots, workspaces: workspaces, events: events}
 }
 

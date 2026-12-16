@@ -245,6 +245,7 @@ func (s *Service) Post(ctx context.Context, p protocol.Principal, roomID string,
 		return protocol.Message{}, err
 	}
 	if created {
+		// 同一交易的多個事件由同一個 goroutine 依固定順序同步發佈；bus 不保證跨事件類型的訂閱端順序。
 		if roomUpdated {
 			if err := s.publishRoomUpdated(ctx, p.UserID, roomID); err != nil {
 				return protocol.Message{}, err

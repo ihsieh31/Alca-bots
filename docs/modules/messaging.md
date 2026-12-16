@@ -36,6 +36,7 @@ ListRooms(ctx, by Principal) ([]RoomSummary, error)                  // 含未�
 - 送出訊息的去重鍵是「使用者、房間、`client_id`」，發送用例取得有效的輸入版本參照後，在同一交易保存該參照並分配房間序號；讀到同鍵同內容回傳原 ID／seq，換內容回衝突。之後房間換了工作區版本，也不改已提交訊息的參照（[R2](../TESTING.md#m1-必測案例)）。
 - 給 Orchestrator 的增量查詢按房間 `seq` 讀已提交的列。給 Contextpack 的輸入查詢以 `trigger_seq` 上界取歷史並包含觸發訊息；後續新增的訊息不改變該 run 快照。
 - 最終回覆以 `run:<id>:final` 去重，並能按同鍵補查：Orchestrator 在回覆已提交、狀態還未更新時，可找回訊息 ID。Bus 通知只在提交後喚醒讀者。
+- 同一交易提交後的多個事件（例如換版本時的 `room.updated`、`message.created`）由同一個 goroutine 依固定順序同步發佈；bus 不保證跨事件類型的訂閱端順序，訂閱者以本模組的資料表為準。
 
 ## 事件
 - 發出：`message.created`、`message.updated`、`room.created`、`room.updated`
