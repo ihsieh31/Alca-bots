@@ -32,10 +32,10 @@ CheckDelegation(ctx, fromBotID, toBotID) error   // 能不能把任務分派給�
 
 ## 事件
 - 發出：`bot.created`、`bot.updated`、`bot.archived`
-- 訂閱：`user.created`（建立主 bot 與預設 persona）
+- 訂閱：`user.created`（補建主 bot 與預設 persona；正常建立路徑由 identity 同步呼叫 `EnsureMain`）
 
 ## 運作方式
-- 每位使用者恰好一個主 bot（`kind=main`），隨帳號建立；主 bot 可以改名、改模型，但會一直存在。
+- 每位使用者恰好一個主 bot（`kind=main`），隨帳號建立；`EnsureMain` 先提交 bots 資料列，再呼叫 files 的 `EnsureBotFiles` 以實際 bot ID 建立 `bots/<bot>/` 與預設 persona.md、memory.md，最後發 `bot.created`，所以 `CreateOwner`／`CreateUser` 回傳時第一個 run 就可以組出 persona。主 bot 可以改名、改模型，但會一直存在。
 - `tools_json` 記錄這個 bot 可用的工具群組：`composio`、`browser`、`sandbox`、`delegate`。實際能否使用還要通過 governance 的功能開關。
 - `skills_json` 記錄額外啟用的 skills；團隊共用 skills 預設全部啟用。
 - 模型與引擎偏好只是偏好；實際用哪個引擎由 engine 的 `Plan` 決定。

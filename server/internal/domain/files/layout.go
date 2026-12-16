@@ -198,6 +198,31 @@ func (h *homeLayout) ensureDir(rel string) error {
 	}
 }
 
+func (h *homeLayout) ensureBotFile(rel string, content []byte) error {
+	info, err := h.fsRoot.Lstat(rel)
+	switch {
+	case err == nil:
+		if !regularNonSymlink(info.Mode()) {
+			return fmt.Errorf("%w: %q 不是普通檔案", ErrInvalidPath, rel)
+		}
+		return nil
+	case !errors.Is(err, os.ErrNotExist):
+		return fmt.Errorf("files: 檢查 bot 檔案 %q: %w", rel, err)
+	}
+	file, err := h.fsRoot.OpenFile(rel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, filePerm)
+	if errors.Is(err, os.ErrExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("files: 建立 bot 檔案 %q: %w", rel, err)
+	}
+	if _, err := file.Write(content); err != nil {
+		_ = file.Close()
+		return fmt.Errorf("files: 寫入 bot 檔案 %q: %w", rel, err)
+	}
+	return file.Close()
+}
+
 func (h *homeLayout) openWrite(logical string) (*os.File, string, error) {
 	target, err := normalizeLogical(logical)
 	if err != nil {

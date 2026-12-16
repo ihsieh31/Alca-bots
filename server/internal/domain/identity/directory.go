@@ -34,16 +34,22 @@ var (
 	ErrForbidden = errors.New("角色權限不足")
 )
 
+// MainBotEnsurer 讓 identity 在帳號可用前同步準備主 bot 與其檔案。
+type MainBotEnsurer interface {
+	EnsureMain(ctx context.Context, ownerID string) (protocol.Bot, error)
+}
+
 // Directory 是 identity 模組的擁有者；所有寫入都經由 store.DB.Write。
 type Directory struct {
 	db       *store.DB
 	accounts host.Accounts
 	events   *bus.Client
+	bots     MainBotEnsurer
 }
 
-// New 建立 Directory；accounts 與 events 不可為 nil。
-func NewDirectory(db *store.DB, accounts host.Accounts, events *bus.Client) *Directory {
-	return &Directory{db: db, accounts: accounts, events: events}
+// NewDirectory 建立 Directory；accounts 與 events 不可為 nil。
+func NewDirectory(db *store.DB, accounts host.Accounts, events *bus.Client, bots MainBotEnsurer) *Directory {
+	return &Directory{db: db, accounts: accounts, events: events, bots: bots}
 }
 
 // Migrations 回傳 identity 模組自己的遷移集合。
@@ -329,7 +335,20 @@ func (d *Directory) CreateOwner(ctx context.Context, spec protocol.UserSpec) (pr
 			return protocol.User{}, err
 		}
 	}
+	if err := d.ensureMainBot(ctx, created); err != nil {
+		return protocol.User{}, err
+	}
 	return created, nil
+}
+
+func (d *Directory) ensureMainBot(ctx context.Context, user protocol.User) error {
+	if d.bots == nil {
+		return nil
+	}
+	if _, err := d.bots.EnsureMain(ctx, user.ID); err != nil {
+		return fmt.Errorf("建立 %s 的主 bot: %w", user.ID, err)
+	}
+	return nil
 }
 
 func (d *Directory) provision(ctx context.Context, user protocol.User) (protocol.User, error) {
@@ -462,6 +481,9 @@ func (d *Directory) CreateUser(ctx context.Context, by protocol.Principal, spec 
 		return created, nil
 	}
 	if err := publishUserCreated(ctx, d, created); err != nil {
+		return protocol.User{}, err
+	}
+	if err := d.ensureMainBot(ctx, created); err != nil {
 		return protocol.User{}, err
 	}
 	return created, nil
@@ -742,6 +764,9 @@ func (d *Directory) Recover(ctx context.Context) error {
 			return err
 		}
 		if err := publishUserCreated(ctx, d, active); err != nil {
+			return err
+		}
+		if err := d.ensureMainBot(ctx, active); err != nil {
 			return err
 		}
 	}

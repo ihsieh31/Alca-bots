@@ -109,7 +109,7 @@ func newHarness(t *testing.T) (*identity.Directory, *store.DB, *fakeAccounts, *s
 		t.Fatalf("訂閱建立事件: %v", err)
 	}
 	accounts := newFakeAccounts()
-	directory := identity.NewDirectory(db, accounts, client)
+	directory := identity.NewDirectory(db, accounts, client, nil)
 	t.Cleanup(func() {
 		_ = db.Close()
 	})

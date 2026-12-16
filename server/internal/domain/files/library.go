@@ -317,7 +317,7 @@ func (l *Library) ReadBotFile(ctx context.Context, ownerID, botID, name string) 
 	return data, nil
 }
 
-// EnsureBotFiles 只建立 bot 的資料夾；檔案本身由bots模組維護。
+// EnsureBotFiles 建立 bot 目錄與兩個預設檔案；既有內容一律保留。
 func (l *Library) EnsureBotFiles(ctx context.Context, ownerID, botID string) error {
 	if ownerID == "" || botID == "" || strings.Contains(botID, "/") || strings.Contains(botID, "\\") {
 		return ErrInvalidPath
@@ -331,7 +331,23 @@ func (l *Library) EnsureBotFiles(ctx context.Context, ownerID, botID string) err
 		return err
 	}
 	defer layout.close()
-	return layout.ensureDir(filepath.Join("bots", botID))
+	dir := filepath.Join("bots", botID)
+	if err := layout.ensureDir(dir); err != nil {
+		return err
+	}
+	for _, name := range []string{"persona.md", "memory.md"} {
+		if err := layout.ensureBotFile(filepath.Join(dir, name), defaultBotFile(name)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func defaultBotFile(name string) []byte {
+	if name == "persona.md" {
+		return []byte("# persona\n你是 Alca 平台上的主 bot，請用繁體中文與擁有者協作。\n")
+	}
+	return []byte("")
 }
 
 func (l *Library) homeForUser(ctx context.Context, userID string) (string, error) {

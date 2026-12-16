@@ -108,9 +108,11 @@ func Assemble(ctx context.Context, cfg Config, deps Dependencies) (*App, error) 
 	auditPub := &auditEventPublisher{events: app.events.For("audit")}
 	auditLog := audit.New(db, auditPub)
 	identityEvents := app.events.For("identity")
-	directory := identity.NewDirectory(db, deps.Accounts, identityEvents)
+
+	// identity 取得 botService 以便建立帳號時同步準備主 bot；library 稍後注入 botService。
+	botService := bots.New(db, directoryPlaceholder{}, nil, app.events.For("bots"))
+	directory := identity.NewDirectory(db, deps.Accounts, identityEvents, botService)
 	sessions := identity.NewSessions(db, directory, identityEvents)
-	governanceService := governance.New(db, app.events.For("governance"))
 
 	// files.Authorizer 與 sharing.SourceRuns 在建構時互相依賴；以延後綁定的窄轉接器打破循環。
 	authorizer := &sharingAuthorizer{}
@@ -119,7 +121,10 @@ func Assemble(ctx context.Context, cfg Config, deps Dependencies) (*App, error) 
 	deliveries := files.NewDeliveries(db, library, deps.FS, deps.Accounts, app.events.For("files"))
 	credentialsIdentities := &workerIdentities{users: directory, dataDir: cfg.DataDir}
 	credentialService := credentials.New(db, directory, secrets, deps.Logins, credentialsIdentities, app.events.For("credentials"))
-	botService := bots.New(db, directory, library, app.events.For("bots"))
+	botService.SetFiles(library)
+	botService.SetUsers(directory)
+	governanceService := governance.New(db, app.events.For("governance"))
+
 	messagingService := messaging.New(db, botService, library, app.events.For("messaging"))
 	sharingRequests := sharing.NewRequests(db, directory, lifecycleRuns, app.events.For("sharing"))
 	sharingDecisions := sharing.NewDecisions(db, sharingRequests, deliveries, app.events.For("sharing"))
@@ -386,6 +391,14 @@ func (a *App) recover(ctx context.Context) error {
 		return fmt.Errorf("alcad: orchestrator 恢復: %w", err)
 	}
 	return nil
+}
+
+// directoryPlaceholder 讓 bots.Service 先於 identity.Directory 建立；
+// 組裝完成後由 SetUsers 換成真正的目錄，主 bot 由 identity 同步呼叫注入的服務建立。
+type directoryPlaceholder struct{}
+
+func (directoryPlaceholder) ActiveUsers(context.Context) ([]protocol.User, error) {
+	return nil, nil
 }
 
 // workerIdentities 是 engine 與 credentials 共用的同一個轉接器。
