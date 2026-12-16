@@ -21,13 +21,21 @@ type ChatMessages interface {
 	GetRoom(context.Context, protocol.Principal, string) (protocol.Room, error)
 	Post(context.Context, protocol.Principal, string, protocol.NewMessage) (protocol.Message, error)
 	History(context.Context, protocol.Principal, string, int64, int) ([]protocol.Message, error)
+	LastMessages(context.Context, string, []string) (map[string]protocol.RoomLastMessage, error)
 }
 
 // Runs 是 run 的查詢、取消與續跑用例；由 Timeline 注入，讓路由不依賴具體生命週期實作。
 type Runs interface {
 	ListRuns(context.Context, protocol.Principal, string) ([]protocol.Run, error)
+	GetRun(context.Context, protocol.Principal, string) (protocol.Run, error)
+	ActiveRuns(context.Context, protocol.Principal, []string) (map[string]protocol.RoomActiveRun, error)
 	Cancel(context.Context, protocol.Principal, string) (protocol.Run, error)
 	Resume(context.Context, protocol.Principal, string, protocol.ResumeIntent) (protocol.Run, error)
+}
+
+// Bots 只提供房間投影需要的 bot 顯示名稱；由 bots 模組實作。
+type Bots interface {
+	Names(context.Context, string, []string) (map[string]string, error)
 }
 
 type createRoomRequest struct {
@@ -37,8 +45,8 @@ type createRoomRequest struct {
 }
 
 // RegisterChat 註冊 M1 的房間、訊息與 run HTTP 路由。
-func RegisterChat(g *Gateway, m ChatMessages, runs Runs) error {
-	if g == nil || m == nil || runs == nil {
+func RegisterChat(g *Gateway, m ChatMessages, runs Runs, bots Bots) error {
+	if g == nil || m == nil || runs == nil || bots == nil {
 		return errors.New("gateway: RegisterChat 需要完整的用例依賴")
 	}
 	routes := []struct {
@@ -48,7 +56,7 @@ func RegisterChat(g *Gateway, m ChatMessages, runs Runs) error {
 		handler    func(http.ResponseWriter, *http.Request, protocol.Principal)
 	}{
 		{http.MethodGet, "/api/v1/rooms", "room.read", func(w http.ResponseWriter, r *http.Request, p protocol.Principal) {
-			handleListRooms(w, r, m, p)
+			handleListRooms(w, r, m, runs, bots, p)
 		}},
 		{http.MethodPost, "/api/v1/rooms", "room.post", func(w http.ResponseWriter, r *http.Request, p protocol.Principal) {
 			handleCreateRoom(w, r, m, p)
@@ -61,6 +69,9 @@ func RegisterChat(g *Gateway, m ChatMessages, runs Runs) error {
 		}},
 		{http.MethodGet, "/api/v1/runs", "room.read", func(w http.ResponseWriter, r *http.Request, p protocol.Principal) {
 			handleListRuns(w, r, m, runs, p)
+		}},
+		{http.MethodGet, "/api/v1/runs/{id}", "room.read", func(w http.ResponseWriter, r *http.Request, p protocol.Principal) {
+			handleGetRun(w, r, runs, p)
 		}},
 		{http.MethodPost, "/api/v1/runs/{id}/cancel", "room.post", func(w http.ResponseWriter, r *http.Request, p protocol.Principal) {
 			handleCancelRun(w, r, runs, p)
@@ -77,13 +88,71 @@ func RegisterChat(g *Gateway, m ChatMessages, runs Runs) error {
 	return nil
 }
 
-func handleListRooms(w http.ResponseWriter, r *http.Request, m ChatMessages, principal protocol.Principal) {
+func handleListRooms(w http.ResponseWriter, r *http.Request, m ChatMessages, runs Runs, bots Bots, principal protocol.Principal) {
 	rooms, err := m.ListRooms(r.Context(), principal)
 	if err != nil {
 		WriteError(w, err)
 		return
 	}
+	if err := decorateRooms(r.Context(), principal, rooms, m, runs, bots); err != nil {
+		WriteError(w, err)
+		return
+	}
 	writeItems(w, rooms)
+}
+
+// decorateRooms 用批次查詢補房間投影，不逐房間查資料庫；失敗時不回半成品。
+func decorateRooms(ctx context.Context, principal protocol.Principal, rooms []protocol.Room, m ChatMessages, runs Runs, bots Bots) error {
+	if len(rooms) == 0 {
+		return nil
+	}
+	roomIDs := make([]string, 0, len(rooms))
+	for _, room := range rooms {
+		roomIDs = append(roomIDs, room.ID)
+	}
+	lastMessages, err := m.LastMessages(ctx, principal.UserID, roomIDs)
+	if err != nil {
+		return err
+	}
+	activeRuns, err := runs.ActiveRuns(ctx, principal, roomIDs)
+	if err != nil {
+		return err
+	}
+	botIDs := make([]string, 0, len(rooms))
+	seen := make(map[string]struct{}, len(rooms))
+	for _, room := range rooms {
+		if room.LeadBotID == "" {
+			continue
+		}
+		if _, exists := seen[room.LeadBotID]; exists {
+			continue
+		}
+		seen[room.LeadBotID] = struct{}{}
+		botIDs = append(botIDs, room.LeadBotID)
+	}
+	botNames, err := bots.Names(ctx, principal.UserID, botIDs)
+	if err != nil {
+		return err
+	}
+	for index := range rooms {
+		if lastMessage, ok := lastMessages[rooms[index].ID]; ok {
+			rooms[index].LastMessage = &lastMessage
+		}
+		rooms[index].BotName = botNames[rooms[index].LeadBotID]
+		if activeRun, ok := activeRuns[rooms[index].ID]; ok {
+			rooms[index].ActiveRun = &activeRun
+		}
+	}
+	return nil
+}
+
+func handleGetRun(w http.ResponseWriter, r *http.Request, runs Runs, principal protocol.Principal) {
+	run, err := runs.GetRun(r.Context(), principal, strings.TrimSpace(r.PathValue("id")))
+	if err != nil {
+		WriteError(w, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, run)
 }
 
 func handleCreateRoom(w http.ResponseWriter, r *http.Request, m ChatMessages, principal protocol.Principal) {

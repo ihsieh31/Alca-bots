@@ -73,9 +73,13 @@ TaskStatus(ctx, by Principal, taskID) (Task, error)
 RunGuest(ctx, GuestRunSpec, question string) (Answer, error)       // 組裝層轉接成 sharing.GuestRunner
 RunAdmin(ctx, AdminRunSpec, question string) (RunID, error)          // 組裝層轉接成 sharing.AdminRunner
 ListRuns(ctx, by Principal, filter) ([]Run, error)
+GetRun(ctx, by Principal, runID) (Run, error)                       // 單一 run 投影，別人的 run 回 not_found
+ActiveRuns(ctx, by Principal, roomIDs []string) (map[string]RoomActiveRun, error) // 房間投影批次查詢
 ```
 
 `GuestRunSpec`、`AdminRunSpec` 是 orchestrator 自己的型別（要執行的 bot、房間、工作目錄、模式）。sharing 定義 `GuestRunner`、`AdminRunner` 用自己的 `GuestContext`、`AdminContext`；`cmd/alcad` 的轉接函式把兩邊的型別對應起來，所以 orchestrator 不必匯入 sharing。
+
+`GetRun` 與 `ActiveRuns` 都只回傳 `by.UserID` 拥有的 run；`ActiveRuns` 一次查詢一個呼叫者的一批房間，每個房間最多回一個活動 run（依 `queued_at`、`trigger_seq`、`id` 取最早者），狀態沿用既有 RunState 列舉。
 
 ## 事件
 - M1 發出：`run.state_changed`、`run.event`；M1 訂閱：`message.created`（喚醒）、`user.disabled`（取消該使用者的 run）、`policy.changed`（重新讀取上限）。

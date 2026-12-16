@@ -99,8 +99,8 @@ func newFixture(t *testing.T) *fixture {
 	}
 	events := bus.New()
 	users := &fakeUsers{users: map[string]protocol.User{
-		requesterID: {ID: requesterID, State: "active"},
-		ownerID:     {ID: ownerID, State: "active"},
+		requesterID: {ID: requesterID, DisplayName: "提出者", State: "active"},
+		ownerID:     {ID: ownerID, DisplayName: "擁有者", State: "active"},
 		adminID:     {ID: adminID, State: "active", Role: "admin"},
 		outiderID:   {ID: outiderID, State: "active"},
 	}}
@@ -336,5 +336,32 @@ func TestDeliveryProjectionAndReceiptCursor(t *testing.T) {
 	more, err := fx.requests.Receipts(fx.ctx, receipts[0].ID, 10)
 	if err != nil || len(more) != 0 {
 		t.Fatalf("cursor 後應為空，actual=%+v err=%v", more, err)
+	}
+}
+
+func TestAccessRequestIncludesParticipantNames(t *testing.T) {
+	fx := newFixture(t)
+	created, err := fx.requests.RequestFiles(fx.ctx, fx.principal(requesterID, "member"), sampleSpec())
+	if err != nil {
+		t.Fatalf("RequestFiles: %v", err)
+	}
+	if created.RequesterName != "提出者" || created.OwnerName != "擁有者" {
+		t.Fatalf("建立回應名稱=%q/%q", created.RequesterName, created.OwnerName)
+	}
+	for _, p := range []protocol.Principal{fx.principal(requesterID, "member"), fx.principal(ownerID, "member")} {
+		view, err := fx.requests.GetRequest(fx.ctx, p, created.ID)
+		if err != nil {
+			t.Fatalf("GetRequest(%s): %v", p.UserID, err)
+		}
+		if view.RequesterName != "提出者" || view.OwnerName != "擁有者" {
+			t.Fatalf("GetRequest(%s) 名稱=%q/%q", p.UserID, view.RequesterName, view.OwnerName)
+		}
+	}
+	list, err := fx.requests.ListRequests(fx.ctx, fx.principal(requesterID, "member"))
+	if err != nil || len(list) != 1 || list[0].RequesterName != "提出者" || list[0].OwnerName != "擁有者" {
+		t.Fatalf("ListRequests=%+v, err=%v", list, err)
+	}
+	if _, err := fx.requests.GetRequest(fx.ctx, fx.principal(outiderID, "member"), created.ID); err == nil {
+		t.Fatal("無關成員不得讀取請求，包含雙方名稱")
 	}
 }

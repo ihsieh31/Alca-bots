@@ -2,6 +2,7 @@ package orchestrator_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -995,5 +996,32 @@ func TestAttemptResultPersistedAndDeduplicated(t *testing.T) {
 	tokensIn, tokensOut = f.runTokens(t, ownerA, run.ID)
 	if tokensIn != 130 || tokensOut != 70 {
 		t.Fatalf("run 用量應累加為 130/70，得到 %d/%d", tokensIn, tokensOut)
+	}
+}
+
+func TestActiveRunsBatchAndOwnership(t *testing.T) {
+	fixture := newFixture(t)
+	active := fixture.trigger(t, ownerA, "room_active", "msg_active", 1, "bot_1")[0]
+	completed := fixture.trigger(t, ownerA, "room_completed", "msg_completed", 1, "bot_1")[0]
+	if err := fixture.db.Write(fixture.ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(fixture.ctx, `UPDATE orchestrator_runs SET state = ? WHERE id = ?`, protocol.RunCompleted, completed.ID)
+		return err
+	}); err != nil {
+		t.Fatalf("更新完成狀態: %v", err)
+	}
+	fixture.trigger(t, ownerB, "room_other", "msg_other", 1, "bot_2")
+
+	got, err := fixture.repo.ActiveRuns(fixture.ctx, ownerA, []string{"room_active", "room_completed", "room_other"})
+	if err != nil {
+		t.Fatalf("ActiveRuns: %v", err)
+	}
+	if len(got) != 1 || got["room_active"].ID != active.ID || got["room_active"].Status != protocol.RunQueued {
+		t.Fatalf("ActiveRuns 結果=%+v", got)
+	}
+	if _, ok := got["room_completed"]; ok {
+		t.Fatal("完成狀態不應出現在活動 run")
+	}
+	if _, ok := got["room_other"]; ok {
+		t.Fatal("不得回傳別人的 run")
 	}
 }

@@ -44,6 +44,7 @@ DecideRequest(ctx, owner Principal, requestID, d Decision) error
 Fetch(ctx, asker Principal, ownerID, path string) (DeliveredPath, error)
 RevokeGrant(ctx, owner Principal, grantID) error
 ListRequests / ListGrants(ctx, p Principal, filter) (...)
+GetRequest(ctx, p Principal, requestID) (AccessRequest, error)
 
 // 管理員
 AdminQuery(ctx, admin Principal, targetUserID, question string) (RunID, error)
@@ -53,6 +54,8 @@ AdminDownload(ctx, admin Principal, targetUserID, path) (io.ReadCloser, error)
 // 實作 files.Authorizer
 CanRead(ctx, p Principal, ownerID, path) (bool, Reason)
 ```
+
+存取請求的投影包含 `requester_name` 與 `owner_name`（請求雙方本來就是參與者，可以看到彼此顯示名稱），但仍只回給請求者與擁有者；此欄位不賦予一般成員 `/admin/users` 或其他成員目錄的讀取權限。
 
 ## 事件
 - M1 發出：`access.requested`、`access.resolved`（gateway 更新收件匣）；M1 訂閱：無。完整平台保留發出 `grant.revoked`、`guest.answered`，完整訂閱者見 [contracts/events.md](../contracts/events.md#m1-啟用的事件)；orchestrator 在 M1 不訂閱 `access.resolved`。

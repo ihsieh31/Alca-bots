@@ -27,16 +27,17 @@ type chatRoomCall struct {
 }
 
 type chatMessagesStub struct {
-	mu        sync.Mutex
-	calls     []chatRoomCall
-	rooms     []protocol.Room
-	room      protocol.Room
-	messages  []protocol.Message
-	message   protocol.Message
-	roomErr   error
-	postErr   error
-	committed chan struct{}
-	release   chan struct{}
+	mu           sync.Mutex
+	calls        []chatRoomCall
+	rooms        []protocol.Room
+	room         protocol.Room
+	messages     []protocol.Message
+	message      protocol.Message
+	lastMessages map[string]protocol.RoomLastMessage
+	roomErr      error
+	postErr      error
+	committed    chan struct{}
+	release      chan struct{}
 }
 
 func (s *chatMessagesStub) record(call chatRoomCall) {
@@ -88,6 +89,10 @@ func (s *chatMessagesStub) History(_ context.Context, p protocol.Principal, room
 	return s.messages, nil
 }
 
+func (s *chatMessagesStub) LastMessages(_ context.Context, _ string, _ []string) (map[string]protocol.RoomLastMessage, error) {
+	return s.lastMessages, nil
+}
+
 type chatRunCall struct {
 	method    string
 	principal protocol.Principal
@@ -103,6 +108,7 @@ type runsStub struct {
 	items   []protocol.Run
 	listErr error
 	runErr  error
+	active  map[string]protocol.RoomActiveRun
 }
 
 func (s *runsStub) record(call chatRunCall) {
@@ -128,6 +134,31 @@ func (s *runsStub) ListRuns(_ context.Context, p protocol.Principal, roomID stri
 	return s.items, s.listErr
 }
 
+func (s *runsStub) GetRun(_ context.Context, p protocol.Principal, runID string) (protocol.Run, error) {
+	s.record(chatRunCall{method: "GetRun", principal: p, runID: runID})
+	return s.run, s.runErr
+}
+
+func (s *runsStub) ActiveRuns(_ context.Context, _ protocol.Principal, _ []string) (map[string]protocol.RoomActiveRun, error) {
+	return s.active, nil
+}
+
+type botsStub struct {
+	mu    sync.Mutex
+	calls [][]string
+}
+
+func (s *botsStub) Names(_ context.Context, _ string, botIDs []string) (map[string]string, error) {
+	s.mu.Lock()
+	s.calls = append(s.calls, append([]string(nil), botIDs...))
+	s.mu.Unlock()
+	result := make(map[string]string, len(botIDs))
+	for _, botID := range botIDs {
+		result[botID] = "測試主 bot"
+	}
+	return result, nil
+}
+
 func (s *runsStub) Cancel(_ context.Context, p protocol.Principal, runID string) (protocol.Run, error) {
 	s.record(chatRunCall{method: "Cancel", principal: p, runID: runID})
 	return s.run, s.runErr
@@ -142,6 +173,7 @@ type chatEnv struct {
 	*testEnv
 	messages *chatMessagesStub
 	runs     *runsStub
+	bots     *botsStub
 }
 
 func newChatEnv(t *testing.T, auth *fakeAuth) *chatEnv {
@@ -149,10 +181,11 @@ func newChatEnv(t *testing.T, auth *fakeAuth) *chatEnv {
 	env := &chatEnv{
 		messages: &chatMessagesStub{room: protocol.Room{ID: "room_own", OwnerID: "usr_owner"}},
 		runs:     &runsStub{},
+		bots:     &botsStub{},
 	}
 	base := newTestEnv(t, testOrigin, auth, func(t *testing.T, gw *gateway.Gateway) {
 		t.Helper()
-		if err := gateway.RegisterChat(gw, env.messages, env.runs); err != nil {
+		if err := gateway.RegisterChat(gw, env.messages, env.runs, env.bots); err != nil {
 			t.Fatalf("註冊 chat 路由: %v", err)
 		}
 	})
@@ -412,15 +445,15 @@ func TestPaginationBoundaries(t *testing.T) {
 }
 
 func TestRegisterChatRequiresDependencies(t *testing.T) {
-	if err := gateway.RegisterChat(nil, &chatMessagesStub{}, &runsStub{}); err == nil {
+	if err := gateway.RegisterChat(nil, &chatMessagesStub{}, &runsStub{}, &botsStub{}); err == nil {
 		t.Fatal("缺少 Gateway 時應回報錯誤")
 	}
 	auth := newFakeAuth()
 	env := newTestEnv(t, testOrigin, auth, nil)
-	if err := gateway.RegisterChat(env.g, nil, &runsStub{}); err == nil {
+	if err := gateway.RegisterChat(env.g, nil, &runsStub{}, &botsStub{}); err == nil {
 		t.Fatal("缺少 messaging 時應回報錯誤")
 	}
-	if err := gateway.RegisterChat(env.g, &chatMessagesStub{}, nil); err == nil {
+	if err := gateway.RegisterChat(env.g, &chatMessagesStub{}, nil, &botsStub{}); err == nil {
 		t.Fatal("缺少 runs 時應回報錯誤")
 	}
 }
@@ -448,5 +481,86 @@ func TestChatRoutesRejectBadInput(t *testing.T) {
 				t.Fatalf("狀態 = %d, want 400; body=%q", rec.Code, rec.Body.String())
 			}
 		})
+	}
+}
+
+func TestRoomsProjectionUsesBatchData(t *testing.T) {
+	auth := newFakeAuth()
+	addSession(auth, "tok_owner", "usr_owner", "dev_owner", "room.read", "room.post")
+	env := newChatEnv(t, auth)
+	messageTime := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
+	env.messages.rooms = []protocol.Room{
+		{ID: "room_1", OwnerID: "usr_owner", LeadBotID: "bot_1"},
+		{ID: "room_2", OwnerID: "usr_owner", LeadBotID: "bot_2"},
+	}
+	env.messages.lastMessages = map[string]protocol.RoomLastMessage{
+		"room_1": {ID: "msg_1", AuthorKind: "bot", Preview: "最近回覆", CreatedAt: messageTime},
+	}
+	env.runs.active = map[string]protocol.RoomActiveRun{
+		"room_2": {ID: "run_2", Status: protocol.RunRunning},
+	}
+
+	rec := serveChat(env, http.MethodGet, "/api/v1/rooms", "tok_owner", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("狀態 = %d, body=%q", rec.Code, rec.Body.String())
+	}
+	var response protocol.Items[protocol.Room]
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatalf("解析房間列表: %v", err)
+	}
+	if len(response.Items) != 2 {
+		t.Fatalf("房間數 = %d, want 2", len(response.Items))
+	}
+	if response.Items[0].LastMessage == nil || response.Items[0].LastMessage.Preview != "最近回覆" ||
+		response.Items[0].LastMessage.CreatedAt != messageTime {
+		t.Fatalf("room_1 last_message = %+v", response.Items[0].LastMessage)
+	}
+	if response.Items[0].BotName != "測試主 bot" || response.Items[0].ActiveRun != nil {
+		t.Fatalf("room_1 投影 = %+v", response.Items[0])
+	}
+	if response.Items[1].LastMessage != nil || response.Items[1].ActiveRun == nil ||
+		response.Items[1].ActiveRun.Status != protocol.RunRunning {
+		t.Fatalf("room_2 投影 = %+v", response.Items[1])
+	}
+	if calls := env.messages.callsFor("ListRooms"); len(calls) != 1 {
+		t.Fatalf("ListRooms 呼叫次數=%d", len(calls))
+	}
+	env.bots.mu.Lock()
+	botCalls := append([][]string(nil), env.bots.calls...)
+	env.bots.mu.Unlock()
+	if len(botCalls) != 1 || len(botCalls[0]) != 2 || botCalls[0][0] != "bot_1" || botCalls[0][1] != "bot_2" {
+		t.Fatalf("bot 名稱批次查詢=%+v，預期一次查兩個 ID", botCalls)
+	}
+}
+
+func TestGetRunReturnsNotFoundAndOwnerProjection(t *testing.T) {
+	auth := newFakeAuth()
+	addSession(auth, "tok_owner", "usr_owner", "dev_owner", "room.read")
+	env := newChatEnv(t, auth)
+	env.runs.run = protocol.Run{ID: "run_1", State: protocol.RunQueued}
+
+	rec := serveChat(env, http.MethodGet, "/api/v1/runs/run_1", "tok_owner", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("狀態 = %d, body=%q", rec.Code, rec.Body.String())
+	}
+	var got protocol.Run
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("解析 run: %v", err)
+	}
+	if got.ID != "run_1" || got.State != protocol.RunQueued {
+		t.Fatalf("run 回應 = %+v", got)
+	}
+	calls := env.runs.callsFor("GetRun")
+	if len(calls) != 1 || calls[0].runID != "run_1" || calls[0].principal.UserID != "usr_owner" {
+		t.Fatalf("GetRun 呼叫 = %+v", calls)
+	}
+
+	env.runs.runErr = &protocol.Error{Code: "not_found", MessageKey: "errors.not_found"}
+	rec = serveChat(env, http.MethodGet, "/api/v1/runs/run_other", "tok_owner", "")
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("別人的 run 狀態 = %d, body=%q", rec.Code, rec.Body.String())
+	}
+	if got := decodeError(t, rec.Body.Bytes()); got.Code != "not_found" {
+		t.Fatalf("錯誤碼 = %q, want not_found", got.Code)
 	}
 }
