@@ -58,7 +58,7 @@ func TestValidateLoopbackAddr(t *testing.T) {
 }
 
 func TestTokenValidation(t *testing.T) {
-	h := newDiag(filepath.Join(t.TempDir(), "missing.json"), "s3cr3t", io.Discard).handler()
+	h := newDiag(filepath.Join(t.TempDir(), "missing.json"), "", "s3cr3t", io.Discard).handler()
 
 	for _, path := range []string{"/", "/report.json"} {
 		if rec := doGet(t, h, path, "diag.example", nil); rec.Code != http.StatusNotFound {
@@ -80,7 +80,7 @@ func TestTokenValidation(t *testing.T) {
 
 func TestPageWithoutTurn(t *testing.T) {
 	var out bytes.Buffer
-	d := newDiag(filepath.Join(t.TempDir(), "missing.json"), "tok", &out)
+	d := newDiag(filepath.Join(t.TempDir(), "missing.json"), "", "tok", &out)
 	d.now = func() time.Time { return time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC) }
 
 	rec := doGet(t, d.handler(), "/?k=tok", "alca-spike.tailnet.ts.net", map[string]string{
@@ -91,7 +91,7 @@ func TestPageWithoutTurn(t *testing.T) {
 	}
 	body := rec.Body.String()
 	for _, want := range []string{
-		"尚未完成 M0-1",
+		"本次 run 尚未完成 M0-1",
 		"2026-12-16T10:00:00Z",
 		"alca-spike.tailnet.ts.net",
 		"true",
@@ -108,6 +108,7 @@ func TestPageWithoutTurn(t *testing.T) {
 func TestPageWithTurnEscapesHTML(t *testing.T) {
 	dir := t.TempDir()
 	turnPath := writeTurn(t, dir, turn{
+		RunID:         "run-1",
 		Check:         "M0-1",
 		SessionID:     `sess-<1>&"`,
 		Answer:        `<script>alert("pwn")</script>` + "\n第二行",
@@ -118,7 +119,7 @@ func TestPageWithTurnEscapesHTML(t *testing.T) {
 	})
 
 	var out bytes.Buffer
-	d := newDiag(turnPath, "tok", &out)
+	d := newDiag(turnPath, "run-1", "tok", &out)
 	d.now = func() time.Time { return time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC) }
 
 	rec := doGet(t, d.handler(), "/?k=tok", "alca-spike.tailnet.ts.net", map[string]string{
@@ -155,6 +156,7 @@ func TestPageWithTurnEscapesHTML(t *testing.T) {
 func TestReportJSON(t *testing.T) {
 	dir := t.TempDir()
 	turnPath := writeTurn(t, dir, turn{
+		RunID:         "run-1",
 		Check:         "M0-1",
 		SessionID:     "sess-123",
 		Answer:        "42",
@@ -165,7 +167,7 @@ func TestReportJSON(t *testing.T) {
 	})
 
 	var out bytes.Buffer
-	d := newDiag(turnPath, "tok", &out)
+	d := newDiag(turnPath, "run-1", "tok", &out)
 	d.now = func() time.Time { return time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC) }
 
 	rec := doGet(t, d.handler(), "/report.json?k=tok", "alca-spike.tailnet.ts.net", map[string]string{
@@ -181,6 +183,8 @@ func TestReportJSON(t *testing.T) {
 	}
 	want := reportJSON{
 		TurnPresent:   true,
+		Stale:         false,
+		RunID:         "run-1",
 		Check:         "M0-1",
 		SessionID:     "sess-123",
 		Answer:        "42",
@@ -199,7 +203,7 @@ func TestReportJSON(t *testing.T) {
 }
 
 func TestReportJSONWithoutTurn(t *testing.T) {
-	d := newDiag(filepath.Join(t.TempDir(), "missing.json"), "tok", io.Discard)
+	d := newDiag(filepath.Join(t.TempDir(), "missing.json"), "", "tok", io.Discard)
 	rec := doGet(t, d.handler(), "/report.json?k=tok", "diag.example", nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
@@ -211,8 +215,96 @@ func TestReportJSONWithoutTurn(t *testing.T) {
 	if got.TurnPresent {
 		t.Error("turn_present = true, want false")
 	}
+	if got.Stale {
+		t.Error("stale = true, want false")
+	}
 	if got.TLS {
 		t.Error("tls = true, want false")
+	}
+}
+
+func TestPageStaleWhenRunIDMismatch(t *testing.T) {
+	dir := t.TempDir()
+	turnPath := writeTurn(t, dir, turn{
+		RunID:         "2026-12-16T150000Z",
+		Check:         "M0-1",
+		SessionID:     "old-session",
+		Answer:        "OLD-ANSWER",
+		Engine:        "claude-code",
+		EngineVersion: "1.2.3",
+		OSUser:        "alcaspike-a",
+		FinishedAt:    "2026-12-16T09:59:00+08:00",
+	})
+	d := newDiag(turnPath, "2026-12-16T151611Z", "tok", io.Discard)
+	d.now = func() time.Time { return time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC) }
+
+	rec := doGet(t, d.handler(), "/?k=tok", "alca-spike.tailnet.ts.net", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "本次 run 尚未完成 M0-1") {
+		t.Errorf("body missing stale message")
+	}
+	for _, unwanted := range []string{"old-session", "OLD-ANSWER"} {
+		if strings.Contains(body, unwanted) {
+			t.Errorf("stale page leaked %q", unwanted)
+		}
+	}
+
+	rec = doGet(t, d.handler(), "/report.json?k=tok", "alca-spike.tailnet.ts.net", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("report.json status = %d, want 200", rec.Code)
+	}
+	var got reportJSON
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal report: %v", err)
+	}
+	if !got.Stale {
+		t.Error("stale = false, want true")
+	}
+	if got.TurnPresent {
+		t.Error("turn_present = true, want false")
+	}
+	if got.SessionID != "" || got.Answer != "" {
+		t.Errorf("stale report leaked turn data: %+v", got)
+	}
+}
+
+func TestPageMatchingRunID(t *testing.T) {
+	dir := t.TempDir()
+	turnPath := writeTurn(t, dir, turn{
+		RunID:     "2026-12-16T151611Z",
+		Check:     "M0-1",
+		SessionID: "sess-123",
+		Answer:    "42",
+	})
+	d := newDiag(turnPath, "2026-12-16T151611Z", "tok", io.Discard)
+	rec := doGet(t, d.handler(), "/?k=tok", "diag.example", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "sess-123") || !strings.Contains(body, "42") {
+		t.Errorf("matching run_id should show turn: %s", body)
+	}
+	if strings.Contains(body, "本次 run 尚未完成 M0-1") {
+		t.Errorf("matching run_id should not show stale message")
+	}
+}
+
+func TestLoadTurnRequiresMatchingRunID(t *testing.T) {
+	dir := t.TempDir()
+	path := writeTurn(t, dir, turn{
+		Check:     "M0-1",
+		SessionID: "sess-old",
+		Answer:    "old",
+	})
+	if _, present, stale, err := loadTurn(path, "2026-12-16T151611Z"); err != nil || present || !stale {
+		t.Fatalf("loadTurn(mismatch) = present=%v stale=%v err=%v, want present=false stale=true", present, stale, err)
+	}
+	if _, present, stale, err := loadTurn(path, ""); err != nil || !present || stale {
+		t.Fatalf("loadTurn(no run id) = present=%v stale=%v err=%v, want present=true stale=false", present, stale, err)
 	}
 }
 
@@ -277,7 +369,7 @@ func (l *blockingListener) isClosed() bool {
 
 func TestServeShutsDownAfterTTL(t *testing.T) {
 	ln := newBlockingListener()
-	d := newDiag(filepath.Join(t.TempDir(), "missing.json"), "tok", io.Discard)
+	d := newDiag(filepath.Join(t.TempDir(), "missing.json"), "", "tok", io.Discard)
 	srv := &http.Server{Handler: d.handler()}
 	done := make(chan error, 1)
 	go func() {

@@ -36,11 +36,17 @@ func run(args []string, stdout io.Writer) error {
 	fs.Var(&results, "results", "RESULT/MEASURE log 檔（可重複指定）")
 	envPath := fs.String("env", "", "環境資訊檔（key=value）")
 	outPath := fs.String("out", "", "輸出報告路徑（省略則寫到 stdout）")
+	m05 := fs.String("m0-5", report.M05Pending, "M0-5 狀態：pending、pass 或 fail")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *envPath == "" {
 		return fmt.Errorf("必須指定 -env")
+	}
+	switch *m05 {
+	case report.M05Pending, report.M05Pass, report.M05Fail:
+	default:
+		return fmt.Errorf("無效的 -m0-5 值 %q（只允許 pending、pass、fail）", *m05)
 	}
 
 	meta, err := readMeta(*envPath)
@@ -57,7 +63,7 @@ func run(args []string, stdout io.Writer) error {
 		entries = append(entries, report.ParseLog(string(data))...)
 	}
 
-	content := report.Render(report.Build(meta, entries))
+	content := report.Render(report.Build(meta, entries, *m05))
 	if *outPath == "" {
 		_, err = io.WriteString(stdout, content)
 		return err

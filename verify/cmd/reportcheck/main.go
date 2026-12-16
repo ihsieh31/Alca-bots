@@ -1,16 +1,20 @@
-// reportcheck 檢查 verify/reports 下的報告是否只含固定欄位清單內的內容。
+// reportcheck 以白名單檢查 verify/reports 下的報告檔名與內容。
 package main
 
 import (
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
+	"regexp"
 	"strings"
 
 	"github.com/ihsieh31/alca-bots/verify/internal/report"
 )
+
+// reReportFilename 只允許 <run id>-<短 commit>.md，例如 2026-12-16T151611Z-e24f9fd.md。
+var reReportFilename = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{6}Z-[0-9a-f]{7}\.md$`)
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout))
@@ -23,8 +27,8 @@ func run(args []string, stdout io.Writer) int {
 	}
 	failed := false
 	for _, raw := range paths {
-		resolved := resolvePath(raw)
-		info, err := os.Stat(resolved)
+		resolved := filepath.Clean(resolvePath(raw))
+		info, err := os.Lstat(resolved)
 		if err != nil {
 			if strings.HasSuffix(raw, ".md") {
 				fmt.Fprintf(stdout, "FAIL\t%s\t找不到報告檔\n", raw)
@@ -34,40 +38,81 @@ func run(args []string, stdout io.Writer) int {
 			}
 			continue
 		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			fmt.Fprintf(stdout, "FAIL\t%s\t不允許符號連結\n", raw)
+			failed = true
+			continue
+		}
 		if !info.IsDir() {
-			if !checkFile(resolved, stdout) {
+			if !checkDirectFile(resolved, stdout) {
 				failed = true
 			}
 			continue
 		}
 
-		entries, err := os.ReadDir(resolved)
-		if err != nil {
-			fmt.Fprintf(stdout, "FAIL\t%s\t無法讀取目錄：%v\n", raw, err)
+		reportCount := 0
+		pathFailed := false
+		walkErr := filepath.WalkDir(resolved, func(path string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				fmt.Fprintf(stdout, "FAIL\t%s\t無法讀取：%v\n", path, walkErr)
+				pathFailed = true
+				return nil
+			}
+			if path == resolved {
+				return nil
+			}
+			if d.IsDir() {
+				fmt.Fprintf(stdout, "FAIL\t%s\t不允許子目錄\n", path)
+				pathFailed = true
+				return filepath.SkipDir
+			}
+			if d.Type()&os.ModeSymlink != 0 {
+				fmt.Fprintf(stdout, "FAIL\t%s\t不允許符號連結\n", path)
+				pathFailed = true
+				return nil
+			}
+			name := d.Name()
+			if name == ".gitkeep" {
+				return nil
+			}
+			if !reReportFilename.MatchString(name) {
+				fmt.Fprintf(stdout, "FAIL\t%s\t檔名必須為 <run id>-<短 commit>.md 或 .gitkeep\n", path)
+				pathFailed = true
+				return nil
+			}
+			reportCount++
+			if !checkFile(path, stdout) {
+				pathFailed = true
+			}
+			return nil
+		})
+		if walkErr != nil {
+			fmt.Fprintf(stdout, "FAIL\t%s\t無法掃描目錄：%v\n", raw, walkErr)
+			pathFailed = true
+		}
+		if pathFailed {
 			failed = true
-			continue
 		}
-		var files []string
-		for _, entry := range entries {
-			if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".md") {
-				files = append(files, filepath.Join(resolved, entry.Name()))
-			}
-		}
-		sort.Strings(files)
-		if len(files) == 0 {
+		if reportCount == 0 && !pathFailed {
 			fmt.Fprintf(stdout, "INFO\t%s\t沒有報告\n", raw)
-			continue
-		}
-		for _, file := range files {
-			if !checkFile(file, stdout) {
-				failed = true
-			}
 		}
 	}
 	if failed {
 		return 1
 	}
 	return 0
+}
+
+func checkDirectFile(path string, stdout io.Writer) bool {
+	name := filepath.Base(path)
+	if name == ".gitkeep" {
+		return true
+	}
+	if !reReportFilename.MatchString(name) {
+		fmt.Fprintf(stdout, "FAIL\t%s\t檔名必須為 <run id>-<短 commit>.md 或 .gitkeep\n", path)
+		return false
+	}
+	return checkFile(path, stdout)
 }
 
 func checkFile(path string, stdout io.Writer) bool {

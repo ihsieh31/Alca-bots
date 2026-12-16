@@ -15,7 +15,71 @@ const (
 	StatusFail   = "FAIL"
 	StatusNotRun = "未執行"
 
+	ReasonPassed             = "passed"
+	ReasonCheckFailed        = "check_failed"
+	ReasonBuildFailed        = "build_failed"
+	ReasonMissingTestAccount = "missing_test_account"
+	ReasonMissingToken       = "missing_token"
+	ReasonMissingEngine      = "missing_engine"
+	ReasonMissingDriver      = "missing_driver"
+	ReasonSetupFailed        = "setup_failed"
+	ReasonM01NotPassed       = "m0_1_not_passed"
+	ReasonManualNotRun       = "manual_not_run"
+	ReasonManualFailed       = "manual_failed"
+	ReasonPendingCheck       = "pending_check"
+	ReasonNotRun             = "not_run"
+
+	M05Pending = "pending"
+	M05Pass    = "pass"
+	M05Fail    = "fail"
+
 	MaxTextRunes = 400
+)
+
+// AllReasons 是公開報告允許出現的固定原因代碼。
+var AllReasons = map[string]bool{
+	ReasonPassed:             true,
+	ReasonCheckFailed:        true,
+	ReasonBuildFailed:        true,
+	ReasonMissingTestAccount: true,
+	ReasonMissingToken:       true,
+	ReasonMissingEngine:      true,
+	ReasonMissingDriver:      true,
+	ReasonSetupFailed:        true,
+	ReasonM01NotPassed:       true,
+	ReasonManualNotRun:       true,
+	ReasonManualFailed:       true,
+	ReasonPendingCheck:       true,
+	ReasonNotRun:             true,
+}
+
+var (
+	passReasons = map[string]bool{
+		ReasonPassed: true,
+	}
+	failReasons = map[string]bool{
+		ReasonCheckFailed:        true,
+		ReasonBuildFailed:        true,
+		ReasonMissingTestAccount: true,
+		ReasonMissingToken:       true,
+		ReasonMissingEngine:      true,
+		ReasonMissingDriver:      true,
+		ReasonSetupFailed:        true,
+		ReasonManualFailed:       true,
+		ReasonNotRun:             true,
+	}
+	notRunReasons = map[string]bool{
+		ReasonMissingTestAccount: true,
+		ReasonMissingToken:       true,
+		ReasonMissingEngine:      true,
+		ReasonMissingDriver:      true,
+		ReasonBuildFailed:        true,
+		ReasonSetupFailed:        true,
+		ReasonM01NotPassed:       true,
+		ReasonManualNotRun:       true,
+		ReasonNotRun:             true,
+		ReasonPendingCheck:       true,
+	}
 )
 
 // Case 是報告中固定的一個 M0 案例。
@@ -76,16 +140,15 @@ type Measure struct {
 	Unit  string
 }
 
-// CaseResult 是單一 M0 案例的報告內容。
+// CaseResult 是單一 M0 案例的報告內容；只含固定欄位與固定代碼，不含自由文字。
 type CaseResult struct {
-	ID           string
-	Title        string
-	Step         string
-	Expected     string
-	Status       string
-	Observation  string
-	NotRunReason string
-	Measures     []Measure
+	ID       string
+	Title    string
+	Step     string
+	Expected string
+	Status   string
+	Reason   string
+	Measures []Measure
 }
 
 // Report 是清理後、只含固定欄位的摘要。
@@ -107,10 +170,10 @@ type LogEntry struct {
 
 var (
 	reANSI        = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
-	reUserPath    = regexp.MustCompile(`(?:/Users/|/home/)[^/\s,;:()\[\]{}"']+(?:/[^\s,;:()\[\]{}"']*)?`)
-	reWindowsPath = regexp.MustCompile(`C:\\Users\\[^\s\\,;:()\[\]{}"']+(?:\\[^\s,;:()\[\]{}"']*)?`)
-	rePrivatePath = regexp.MustCompile(`(?:/private|/var/folders|/Volumes|/tmp)(?:/[^\s,;:()\[\]{}"']*)?`)
-	reTildePath   = regexp.MustCompile(`~/[^\s,;:()\[\]{}"']*`)
+	reUserPath    = regexp.MustCompile(`(?:/Users/|/home/)[^/\s"'<>|]+(?:/(?:[^/\s"'<>|]+(?: [^/\s"'<>|]+)*))*`)
+	reWindowsPath = regexp.MustCompile(`C:\\Users\\[^\\\s"'<>|]+(?:\\[^\\\s"'<>|]+)*`)
+	rePrivatePath = regexp.MustCompile(`(?:/private|/var/folders|/Volumes|/tmp)/(?:[^/\s"'<>|]+(?: [^/\s"'<>|]+)*)(?:/(?:[^/\s"'<>|]+(?: [^/\s"'<>|]+)*))*`)
+	reTildePath   = regexp.MustCompile(`~/(?:[^/\s"'<>|]+(?: [^/\s"'<>|]+)*)(?:/(?:[^/\s"'<>|]+(?: [^/\s"'<>|]+)*))*`)
 	reEmail       = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
 	reSensitiveKV = regexp.MustCompile(`(?i)([A-Za-z0-9_]*(?:token|api[_-]?key|secret|password|passwd|authorization)|bearer)(\s*[:=]\s*|\s+)[A-Za-z0-9._~+/=-]{6,}`)
 	reSkToken     = regexp.MustCompile(`sk-[A-Za-z0-9_-]{6,}`)
@@ -123,9 +186,17 @@ var (
 	reLongToken   = regexp.MustCompile(`[A-Za-z0-9+/_-]{32,}`)
 	reCommitHex   = regexp.MustCompile(`[0-9a-fA-F]{7,40}`)
 	reRFC3339UTC  = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$`)
+
+	reAllowedDevice       = regexp.MustCompile(`[^A-Za-z0-9._ (),-]`)
+	reAllowedOS           = regexp.MustCompile(`[^A-Za-z0-9._ ()-]`)
+	reAllowedProgram      = regexp.MustCompile(`[^A-Za-z0-9._ ()-]`)
+	reAllowedMeasureName  = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+	reAllowedMeasureValue = regexp.MustCompile(`^-?[0-9]+(?:\.[0-9]+)?$`)
+	reAllowedMeasureUnit  = regexp.MustCompile(`^[A-Za-z%]{1,8}$`)
 )
 
 // CleanText 移除私有路徑、token 樣式字串與控制字元，並截斷過長內容。
+// 公開報告不再直接搬入自由文字；此函式保留給需要清理本機輔助文字的場合。
 func CleanText(s string) string {
 	s = reANSI.ReplaceAllString(s, " ")
 	s = strings.Map(func(r rune) rune {
@@ -251,13 +322,14 @@ func ParseLog(data string) []LogEntry {
 }
 
 // Build 把環境資訊與 RESULT/MEASURE 行整理成固定結構的報告。
-func Build(meta Meta, entries []LogEntry) Report {
+// 公開報告不包含任何自由文字：RESULT 的說明只在本機 log 保存，這裡只轉成固定原因代碼。
+func Build(meta Meta, entries []LogEntry, m05 string) Report {
 	out := Report{
 		Meta: Meta{
 			Commit:   normalizeCommit(meta.Commit),
-			Device:   cleanOrDefault(meta.Device, "unknown"),
-			OS:       cleanOrDefault(meta.OS, "unknown"),
-			Programs: cleanOrDefault(meta.Programs, "unknown"),
+			Device:   sanitizeCharset(meta.Device, reAllowedDevice, 64, "unknown"),
+			OS:       sanitizeCharset(meta.OS, reAllowedOS, 80, "unknown"),
+			Programs: sanitizeCharset(meta.Programs, reAllowedProgram, 160, "unknown"),
 			TimeUTC:  normalizeTime(meta.TimeUTC),
 		},
 	}
@@ -271,45 +343,56 @@ func Build(meta Meta, entries []LogEntry) Report {
 		result := CaseResult{
 			ID:       c.ID,
 			Title:    c.Title,
-			Step:     CleanText(c.Step),
-			Expected: CleanText(c.Expected),
+			Step:     c.Step,
+			Expected: c.Expected,
+		}
+		if c.ID == "M0-5" {
+			switch m05 {
+			case M05Pass:
+				result.Status = StatusPass
+				result.Reason = ReasonPassed
+			case M05Fail:
+				result.Status = StatusFail
+				result.Reason = ReasonCheckFailed
+			default:
+				result.Status = StatusNotRun
+				result.Reason = ReasonPendingCheck
+			}
+			out.Cases = append(out.Cases, result)
+			continue
 		}
 
-		var passDetails, failDetails, skipDetails, infoDetails []string
+		var passDetails, failDetails, notRunDetails []string
 		hasPass, hasFail := false, false
-		sawResult := false
 
 		for _, e := range byID[c.ID] {
 			switch e.Kind {
 			case "MEASURE":
 				m := Measure{
-					Name:  CleanText(e.Name),
-					Value: CleanText(e.Value),
-					Unit:  CleanText(e.Unit),
+					Name:  strings.TrimSpace(e.Name),
+					Value: strings.TrimSpace(e.Value),
+					Unit:  strings.TrimSpace(e.Unit),
 				}
-				if m.Name != "" && m.Value != "" {
+				if reAllowedMeasureName.MatchString(m.Name) &&
+					reAllowedMeasureValue.MatchString(m.Value) &&
+					reAllowedMeasureUnit.MatchString(m.Unit) {
 					result.Measures = append(result.Measures, m)
 				}
 			case "RESULT":
-				sawResult = true
 				switch e.Status {
 				case StatusPass:
 					hasPass = true
-					if d := CleanText(e.Detail); d != "" {
-						passDetails = append(passDetails, d)
+					if strings.TrimSpace(e.Detail) != "" {
+						passDetails = append(passDetails, e.Detail)
 					}
 				case StatusFail:
 					hasFail = true
-					if d := CleanText(e.Detail); d != "" {
-						failDetails = append(failDetails, d)
-					}
-				case "SKIP", StatusNotRun:
-					if d := CleanText(e.Detail); d != "" {
-						skipDetails = append(skipDetails, d)
+					if strings.TrimSpace(e.Detail) != "" {
+						failDetails = append(failDetails, e.Detail)
 					}
 				default:
-					if d := CleanText(e.Detail); d != "" {
-						infoDetails = append(infoDetails, d)
+					if strings.TrimSpace(e.Detail) != "" {
+						notRunDetails = append(notRunDetails, e.Detail)
 					}
 				}
 			}
@@ -318,23 +401,13 @@ func Build(meta Meta, entries []LogEntry) Report {
 		switch {
 		case hasFail:
 			result.Status = StatusFail
-			result.Observation = joinDetails(failDetails, "（無說明）")
+			result.Reason = mapReason(failDetails, true)
 		case hasPass:
 			result.Status = StatusPass
-			result.Observation = joinDetails(passDetails, "（無說明）")
-		case c.ID == "M0-5" && !sawResult:
-			result.Status = StatusPass
-			result.Observation = "報告已由 mkreport 產生；原始輸出保存在 verify/local/（不進版控）。"
+			result.Reason = ReasonPassed
 		default:
 			result.Status = StatusNotRun
-			reason := joinDetails(skipDetails, "")
-			if reason == "" {
-				reason = joinDetails(infoDetails, "")
-			}
-			if reason == "" {
-				reason = "未產生結果（檢查未執行或缺少前置條件）"
-			}
-			result.NotRunReason = reason
+			result.Reason = mapReason(notRunDetails, false)
 		}
 
 		out.Cases = append(out.Cases, result)
@@ -342,28 +415,88 @@ func Build(meta Meta, entries []LogEntry) Report {
 	return out
 }
 
-func joinDetails(items []string, fallback string) string {
-	var unique []string
-	seen := make(map[string]bool)
-	for _, item := range items {
-		if item == "" || seen[item] {
+func mapReason(details []string, failed bool) string {
+	for _, detail := range details {
+		code := classifyReason(detail)
+		if code == "" {
 			continue
 		}
-		seen[item] = true
-		unique = append(unique, item)
+		if failed {
+			if failReasons[code] {
+				return code
+			}
+			return ReasonCheckFailed
+		}
+		if notRunReasons[code] {
+			return code
+		}
+		return ReasonNotRun
 	}
-	if len(unique) == 0 {
-		return fallback
+	if failed {
+		return ReasonCheckFailed
 	}
-	return CleanText(strings.Join(unique, "；"))
+	return ReasonNotRun
 }
 
-func cleanOrDefault(s, fallback string) string {
-	c := CleanText(s)
-	if c == "" {
+// classifyReason 把 spike 的自由文字說明對應到固定原因代碼，不保留原文字。
+func classifyReason(detail string) string {
+	lower := strings.ToLower(strings.TrimSpace(detail))
+	codes := []string{
+		ReasonPendingCheck,
+		ReasonM01NotPassed,
+		ReasonMissingTestAccount,
+		ReasonMissingToken,
+		ReasonMissingEngine,
+		ReasonMissingDriver,
+		ReasonBuildFailed,
+		ReasonSetupFailed,
+		ReasonManualNotRun,
+		ReasonManualFailed,
+		ReasonCheckFailed,
+		ReasonPassed,
+		ReasonNotRun,
+	}
+	for _, code := range codes {
+		if strings.Contains(lower, code) {
+			return code
+		}
+	}
+
+	switch {
+	case strings.Contains(detail, "缺少測試帳號"), strings.Contains(detail, "沒有測試帳號"):
+		return ReasonMissingTestAccount
+	case strings.Contains(detail, "缺少 CLAUDE_CODE_OAUTH_TOKEN"), strings.Contains(detail, "缺少 token"), strings.Contains(detail, "缺少訂閱 token"):
+		return ReasonMissingToken
+	case strings.Contains(lower, "token") && (strings.Contains(detail, "缺少") || strings.Contains(detail, "未設定")):
+		return ReasonMissingToken
+	case strings.Contains(detail, "找不到可執行的 claude"), strings.Contains(detail, "缺少引擎"):
+		return ReasonMissingEngine
+	case strings.Contains(detail, "找不到") && strings.Contains(lower, "driver"):
+		return ReasonMissingDriver
+	case strings.Contains(lower, "build.sh") && strings.Contains(detail, "失敗"), strings.Contains(detail, "build 失敗"):
+		return ReasonBuildFailed
+	case strings.Contains(detail, "M0-1 未通過"), strings.Contains(detail, "M0-1 沒過"), strings.Contains(detail, "M0-1") && strings.Contains(detail, "未通過"):
+		return ReasonM01NotPassed
+	case strings.Contains(detail, "無法準備"), strings.Contains(detail, "權限"):
+		return ReasonSetupFailed
+	case strings.Contains(detail, "人工"), strings.Contains(detail, "iPhone"), strings.Contains(detail, "手動"), strings.Contains(detail, "非互動"), strings.Contains(detail, "診斷頁"):
+		return ReasonManualNotRun
+	}
+	return ""
+}
+
+func sanitizeCharset(s string, disallowed *regexp.Regexp, max int, fallback string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	s = disallowed.ReplaceAllString(s, " ")
+	s = strings.Join(strings.Fields(s), " ")
+	if utf8.RuneCountInString(s) > max {
+		runes := []rune(s)
+		s = strings.TrimSpace(string(runes[:max]))
+	}
+	if s == "" {
 		return fallback
 	}
-	return c
+	return s
 }
 
 func normalizeCommit(raw string) string {
@@ -400,11 +533,7 @@ func Render(r Report) string {
 		fmt.Fprintf(&b, "- 步驟: %s\n", c.Step)
 		fmt.Fprintf(&b, "- 預期: %s\n", c.Expected)
 		fmt.Fprintf(&b, "- 狀態: %s\n", c.Status)
-		if c.Status == StatusNotRun {
-			fmt.Fprintf(&b, "- 未執行原因: %s\n", c.NotRunReason)
-		} else {
-			fmt.Fprintf(&b, "- 觀察: %s\n", c.Observation)
-		}
+		fmt.Fprintf(&b, "- 原因: %s\n", c.Reason)
 		if len(c.Measures) > 0 {
 			var parts []string
 			for _, m := range c.Measures {

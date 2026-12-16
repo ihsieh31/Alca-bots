@@ -8,6 +8,8 @@ import (
 	"testing"
 )
 
+const validName = "2026-12-16T151611Z-e24f9fd.md"
+
 func copySample(t *testing.T, sample, dest string) {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("..", "..", "testdata", sample))
@@ -22,9 +24,16 @@ func copySample(t *testing.T, sample, dest string) {
 	}
 }
 
+func writeReport(t *testing.T, dir, name, sample string) string {
+	t.Helper()
+	dest := filepath.Join(dir, name)
+	copySample(t, sample, dest)
+	return dest
+}
+
 func TestRunPassesValidReport(t *testing.T) {
 	dir := t.TempDir()
-	copySample(t, "valid-report.md", filepath.Join(dir, "valid.md"))
+	writeReport(t, dir, validName, "valid-report.md")
 	var out bytes.Buffer
 	if code := run([]string{dir}, &out); code != 0 {
 		t.Fatalf("run() = %d, want 0; output:\n%s", code, out.String())
@@ -34,15 +43,100 @@ func TestRunPassesValidReport(t *testing.T) {
 	}
 }
 
-func TestRunFailsInvalidReport(t *testing.T) {
+func TestRunAllowsGitkeep(t *testing.T) {
 	dir := t.TempDir()
-	copySample(t, "invalid-token.md", filepath.Join(dir, "invalid.md"))
+	if err := os.WriteFile(filepath.Join(dir, ".gitkeep"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if code := run([]string{dir}, &out); code != 0 {
+		t.Fatalf("run() with .gitkeep = %d, want 0; output:\n%s", code, out.String())
+	}
+}
+
+func TestRunFailsInvalidReport(t *testing.T) {
+	for _, tc := range []struct {
+		sample string
+		want   string
+	}{
+		{"invalid-token.md", "token/key"},
+		{"invalid-private-path-space.md", "私有路徑"},
+		{"invalid-email.md", "電子郵件"},
+	} {
+		t.Run(tc.sample, func(t *testing.T) {
+			dir := t.TempDir()
+			writeReport(t, dir, validName, tc.sample)
+			var out bytes.Buffer
+			if code := run([]string{dir}, &out); code != 1 {
+				t.Fatalf("run() = %d, want 1; output:\n%s", code, out.String())
+			}
+			if !strings.Contains(out.String(), tc.want) {
+				t.Errorf("output should contain %q: %s", tc.want, out.String())
+			}
+		})
+	}
+}
+
+func TestRunRejectsDisallowedFiles(t *testing.T) {
+	for _, name := range []string{
+		"valid.md",
+		"raw.jsonl",
+		"env.txt",
+		"2026-12-16T151611Z-e24f9f.md",
+		"2026-12-16T151611Z-E24F9FD.md",
+		"2026-12-16T151611Z-e24f9fd.txt",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeReport(t, dir, name, "valid-report.md")
+			var out bytes.Buffer
+			if code := run([]string{dir}, &out); code != 1 {
+				t.Fatalf("run() = %d, want 1; output:\n%s", code, out.String())
+			}
+			if !strings.Contains(out.String(), "檔名必須為") {
+				t.Errorf("output should mention filename rule: %s", out.String())
+			}
+		})
+	}
+}
+
+func TestRunRejectsSubdirectory(t *testing.T) {
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "nested")
+	writeReport(t, sub, validName, "valid-report.md")
 	var out bytes.Buffer
 	if code := run([]string{dir}, &out); code != 1 {
 		t.Fatalf("run() = %d, want 1; output:\n%s", code, out.String())
 	}
-	if !strings.Contains(out.String(), "token/key") {
-		t.Errorf("output should list token reason: %s", out.String())
+	if !strings.Contains(out.String(), "不允許子目錄") {
+		t.Errorf("output should mention subdirectory: %s", out.String())
+	}
+}
+
+func TestRunRejectsSymlink(t *testing.T) {
+	dir := t.TempDir()
+	target := writeReport(t, t.TempDir(), validName, "valid-report.md")
+	if err := os.Symlink(target, filepath.Join(dir, validName)); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	var out bytes.Buffer
+	if code := run([]string{dir}, &out); code != 1 {
+		t.Fatalf("run() = %d, want 1; output:\n%s", code, out.String())
+	}
+	if !strings.Contains(out.String(), "符號連結") {
+		t.Errorf("output should mention symlink: %s", out.String())
+	}
+}
+
+func TestRunRejectsDirectFileWithBadName(t *testing.T) {
+	dir := t.TempDir()
+	path := writeReport(t, dir, "valid.md", "valid-report.md")
+	var out bytes.Buffer
+	if code := run([]string{path}, &out); code != 1 {
+		t.Fatalf("run() = %d, want 1; output:\n%s", code, out.String())
+	}
+	if !strings.Contains(out.String(), "檔名必須為") {
+		t.Errorf("output should mention filename rule: %s", out.String())
 	}
 }
 
@@ -65,7 +159,7 @@ func TestRunEmptyOrMissingDirectoryPasses(t *testing.T) {
 func TestRunResolvesRepoRelativePathFromVerifyDir(t *testing.T) {
 	root := t.TempDir()
 	verifyDir := filepath.Join(root, "verify")
-	copySample(t, "valid-report.md", filepath.Join(verifyDir, "reports", "valid.md"))
+	writeReport(t, filepath.Join(verifyDir, "reports"), validName, "valid-report.md")
 	if err := os.MkdirAll(verifyDir, 0o755); err != nil {
 		t.Fatal(err)
 	}

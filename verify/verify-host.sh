@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # 根目錄 make verify-host 的入口：跑 M0 檢查、保存原始輸出、產生清理摘要並檢查報告。
 set -euo pipefail
 
@@ -6,18 +6,36 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 repo_root="$(cd "$script_dir/.." && pwd -P)"
 cd "$repo_root"
 
-now_file="$(date -u +%Y-%m-%dT%H%M%SZ)"
+ALCA_RUN_ID="$(date -u +%Y-%m-%dT%H%M%SZ)"
+ALCA_RUN_DIR="$repo_root/verify/local/$ALCA_RUN_ID"
+export ALCA_RUN_ID ALCA_RUN_DIR
+mkdir -p "$ALCA_RUN_DIR"
+
+if [ -z "${CLAUDE_BIN:-}" ]; then
+  CLAUDE_BIN="/Users/Shared/AlcaSpike/bin/claude"
+else
+  case "$CLAUDE_BIN" in
+    */*) ;;
+    *)
+      resolved_claude_bin="$(command -v "$CLAUDE_BIN" 2>/dev/null || true)"
+      if [ -n "$resolved_claude_bin" ]; then
+        CLAUDE_BIN="$resolved_claude_bin"
+      fi
+      ;;
+  esac
+fi
+export CLAUDE_BIN
+
+local_dir="$ALCA_RUN_DIR"
 time_utc="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-local_dir="$repo_root/verify/local/$now_file"
-mkdir -p "$local_dir"
 
 commit_full="$(git rev-parse HEAD 2>/dev/null || true)"
 if [[ "$commit_full" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
   commit_full="$(printf '%s' "$commit_full" | tr '[:upper:]' '[:lower:]')"
   commit_short="$(printf '%s' "$commit_full" | cut -c1-7)"
 else
-  commit_full="unknown"
-  commit_short="unknown"
+  commit_full="0000000"
+  commit_short="0000000"
 fi
 
 device="$(sysctl -n hw.model 2>/dev/null || true)"
@@ -38,36 +56,6 @@ else
 fi
 os_value="$(printf '%s' "$os_value" | tr $'\n\r\t' '   ')"
 
-claude_version=""
-if command -v claude >/dev/null 2>&1; then
-  claude_version="$(claude --version 2>&1 | head -n 1 | tr $'\n\r\t' '   ' | sed 's/[[:space:]]*$//' || true)"
-fi
-if [ -z "$claude_version" ]; then
-  claude_version="claude 未安裝或無法取得版本"
-else
-  case "$claude_version" in
-    [Cc]laude*) ;;
-    *) claude_version="claude $claude_version" ;;
-  esac
-fi
-
-{
-  echo "== sw_vers =="
-  if command -v sw_vers >/dev/null 2>&1; then sw_vers 2>&1 || true; else uname -srm 2>&1 || true; fi
-  echo "== uname -m =="
-  uname -m 2>&1 || true
-  echo "== hw.model =="
-  sysctl -n hw.model 2>&1 || true
-  echo "== system_profiler Model Identifier =="
-  if command -v system_profiler >/dev/null 2>&1; then
-    system_profiler SPHardwareDataType 2>/dev/null | sed -n 's/.*Model Identifier: *//p' | head -n 1 || true
-  fi
-  echo "== git commit =="
-  echo "$commit_full"
-  echo "== claude --version =="
-  if command -v claude >/dev/null 2>&1; then claude --version 2>&1 | head -n 1 || true; else echo "claude 未安裝"; fi
-} > "$local_dir/env.txt"
-
 build_ok=1
 build_log="$local_dir/build.log"
 if [ -f "$repo_root/spikes/build.sh" ]; then
@@ -80,11 +68,11 @@ else
 fi
 if [ "$build_ok" -eq 1 ]; then
   echo "INFO	spikes/build.sh 完成。"
-  programs="$claude_version; spikes build OK"
+  build_status="build OK"
 else
-  echo "INFO	spikes/build.sh 失敗，詳見 verify/local/$now_file/build.log。"
+  echo "INFO	spikes/build.sh 失敗，詳見 verify/local/${ALCA_RUN_ID}/build.log。"
   tail -n 20 "$build_log" || true
-  programs="$claude_version; spikes build FAIL"
+  build_status="build FAIL"
 fi
 
 s3_log="$local_dir/s3-claude.log"
@@ -92,14 +80,10 @@ s3_status_log="$local_dir/s3-status.log"
 : > "$s3_log"
 : > "$s3_status_log"
 s3_check="$repo_root/spikes/s3-claude/check.sh"
-s3_extra_log=""
 
 has_s3_terminal() {
   local id_re="$1"
   if grep -Eq "^RESULT[[:space:]]+(${id_re})[[:space:]]+(PASS|FAIL)" "$s3_log" 2>/dev/null; then
-    return 0
-  fi
-  if [ -n "$s3_extra_log" ] && grep -Eq "^RESULT[[:space:]]+(${id_re})[[:space:]]+(PASS|FAIL)" "$s3_extra_log" 2>/dev/null; then
     return 0
   fi
   return 1
@@ -108,44 +92,39 @@ has_s3_terminal() {
 if [ ! -f "$s3_check" ]; then
   echo "INFO	找不到 spikes/s3-claude/check.sh，M0-1~M0-3 記為未執行。"
   {
-    echo "INFO	找不到 spikes/s3-claude/check.sh，M0-1~M0-3 尚未執行。"
-    printf 'RESULT\tM0-1\tINFO\t找不到 spikes/s3-claude/check.sh，M0-1 未執行\n'
-    printf 'RESULT\tM0-2\tINFO\t找不到 spikes/s3-claude/check.sh，M0-2 未執行\n'
-    printf 'RESULT\tM0-3\tINFO\t找不到 spikes/s3-claude/check.sh，M0-3 未執行\n'
+    printf 'RESULT\tM0-1\tSKIP\tnot_run\n'
+    printf 'RESULT\tM0-2\tSKIP\tnot_run\n'
+    printf 'RESULT\tM0-3\tSKIP\tnot_run\n'
   } > "$s3_log"
 elif [ "$build_ok" -ne 1 ]; then
   {
-    printf 'RESULT\tM0-1\tFAIL\tspikes/build.sh 失敗，無法執行 M0-1\n'
-    printf 'RESULT\tM0-2\tFAIL\tspikes/build.sh 失敗，無法執行 M0-2\n'
-    printf 'RESULT\tM0-3\tFAIL\tspikes/build.sh 失敗，無法執行 M0-3\n'
+    printf 'RESULT\tM0-1\tFAIL\tbuild_failed\n'
+    printf 'RESULT\tM0-2\tFAIL\tbuild_failed\n'
+    printf 'RESULT\tM0-3\tFAIL\tbuild_failed\n'
   } > "$s3_log"
 else
-  marker="$local_dir/.s3-start"
-  : > "$marker"
   set +e
   bash "$s3_check" 2>&1 | tee "$s3_log"
   s3_exit="${PIPESTATUS[0]}"
   set -e
-  if ! grep -q '^RESULT' "$s3_log" 2>/dev/null; then
-    spike_log="$repo_root/spikes/logs/s3-claude.log"
-    if [ -f "$spike_log" ] && [ "$spike_log" -nt "$marker" ]; then
-      cp "$spike_log" "$local_dir/s3-claude-spike-log.log"
-      s3_extra_log="$local_dir/s3-claude-spike-log.log"
-    fi
-  fi
-  rm -f "$marker"
   if [ "$s3_exit" -ne 0 ]; then
-    echo "INFO	spikes/s3-claude/check.sh 退出碼 $s3_exit，未產生結果的案例記為 FAIL。"
+    echo "INFO	spikes/s3-claude/check.sh 退出碼 ${s3_exit}，未產生結果的案例記為 FAIL。"
     if ! has_s3_terminal "M0-1|S3-H1"; then
-      printf 'RESULT\tM0-1\tFAIL\tspikes/s3-claude/check.sh 異常退出（exit %s）\n' "$s3_exit" >> "$s3_status_log"
+      printf 'RESULT\tM0-1\tFAIL\tcheck_failed\n' >> "$s3_status_log"
     fi
     if ! has_s3_terminal "M0-2"; then
-      printf 'RESULT\tM0-2\tFAIL\tspikes/s3-claude/check.sh 異常退出（exit %s）\n' "$s3_exit" >> "$s3_status_log"
+      printf 'RESULT\tM0-2\tFAIL\tcheck_failed\n' >> "$s3_status_log"
     fi
     if ! has_s3_terminal "M0-3|S3-H2"; then
-      printf 'RESULT\tM0-3\tFAIL\tspikes/s3-claude/check.sh 異常退出（exit %s）\n' "$s3_exit" >> "$s3_status_log"
+      printf 'RESULT\tM0-3\tFAIL\tcheck_failed\n' >> "$s3_status_log"
     fi
   fi
+fi
+
+m0_1_passed=0
+if grep -Eq '^RESULT[[:space:]]+(M0-1|S3-H1)[[:space:]]+PASS' "$s3_log" "$s3_status_log" 2>/dev/null \
+  && ! grep -Eq '^RESULT[[:space:]]+(M0-1|S3-H1)[[:space:]]+FAIL' "$s3_log" "$s3_status_log" 2>/dev/null; then
+  m0_1_passed=1
 fi
 
 normalize_m04() {
@@ -161,27 +140,42 @@ normalize_m04() {
 }
 
 m0_4_log="$local_dir/m0-4.log"
+m0_4_note_file="$local_dir/m0-4-note.txt"
 : > "$m0_4_log"
+: > "$m0_4_note_file"
 diag_bin="$repo_root/spikes/bin/diag"
-m0_4_result="${M0_4_RESULT:-}"
+env_m0_4_result="${M0_4_RESULT:-}"
 m0_4_note="${M0_4_NOTE:-}"
 
-if [ -n "$m0_4_result" ]; then
-  norm="$(normalize_m04 "$m0_4_result")"
+write_m04_result() {
+  printf 'RESULT\tM0-4\t%s\t%s\n' "$1" "$2" > "$m0_4_log"
+}
+
+if [ "$m0_1_passed" -ne 1 ]; then
+  echo "INFO	M0-1 未通過，M0-4 記為未執行（m0_1_not_passed）。"
+  m0_4_note="M0-1 未通過，M0-4 未執行"
+  write_m04_result "SKIP" "m0_1_not_passed"
+elif [ -n "$env_m0_4_result" ]; then
+  norm="$(normalize_m04 "$env_m0_4_result")"
   if [ -z "$norm" ]; then
     echo "INFO	M0_4_RESULT 不是 PASS/FAIL/SKIP，改記為未執行。"
-    m0_4_note="M0_4_RESULT 無效：${m0_4_result}"
-    norm="SKIP"
+    m0_4_note="M0_4_RESULT 無效"
+    write_m04_result "SKIP" "manual_not_run"
+  else
+    case "$norm" in
+      PASS) write_m04_result "PASS" "passed" ;;
+      FAIL) write_m04_result "FAIL" "manual_failed" ;;
+      *) write_m04_result "SKIP" "manual_not_run" ;;
+    esac
   fi
-  m0_4_result="$norm"
 elif [ ! -x "$diag_bin" ]; then
   echo "INFO	找不到 spikes/bin/diag（M0-4 診斷頁尚未提供），M0-4 記為未執行。"
-  m0_4_result="SKIP"
   m0_4_note="缺少 spikes/bin/diag，M0-4 未執行"
+  write_m04_result "SKIP" "manual_not_run"
 elif [ ! -t 0 ]; then
   echo "INFO	非互動執行且未設定 M0_4_RESULT，M0-4 記為未執行。"
-  m0_4_result="SKIP"
   m0_4_note="非互動執行且未設定 M0_4_RESULT"
+  write_m04_result "SKIP" "manual_not_run"
 else
   token="$(openssl rand -hex 16 2>/dev/null || (date +%s%N | shasum -a 256 | cut -c1-32))"
   diag_pid=""
@@ -193,7 +187,7 @@ else
     fi
   }
   trap cleanup_diag EXIT
-  "$diag_bin" -addr 127.0.0.1:7801 -turn "$repo_root/spikes/logs/m0-turn.json" -ttl 15m -token "$token" > "$local_dir/diag.log" 2>&1 &
+  "$diag_bin" -addr 127.0.0.1:7801 -turn "$ALCA_RUN_DIR/m0-turn.json" -run-id "$ALCA_RUN_ID" -ttl 15m -token "$token" > "$local_dir/diag.log" 2>&1 &
   diag_pid=$!
 
   ready=0
@@ -217,10 +211,10 @@ else
   done
 
   if [ "$ready" -ne 1 ]; then
-    echo "INFO	M0-4 診斷頁啟動失敗，M0-4 記為未執行；詳見 verify/local/$now_file/diag.log。"
+    echo "INFO	M0-4 診斷頁啟動失敗，M0-4 記為未執行；詳見 verify/local/${ALCA_RUN_ID}/diag.log。"
     tail -n 10 "$local_dir/diag.log" 2>/dev/null || true
-    m0_4_result="SKIP"
     m0_4_note="診斷頁啟動失敗"
+    write_m04_result "SKIP" "manual_not_run"
     cleanup_diag
   else
     ts_bin=""
@@ -246,7 +240,7 @@ else
     echo "   （若 tailscale 不在 PATH，可用 /Applications/Tailscale.app/Contents/MacOS/Tailscale）"
     echo "2. 用 iPhone 開啟："
     echo "   $url"
-    echo "3. 確認憑證有效，頁面顯示 M0-1 的回合識別與結果。"
+    echo "3. 確認憑證有效，頁面顯示本次 run 的 M0-1 回合識別與結果。"
     echo "4. 看完後執行：tailscale serve reset"
     echo "===================================="
     echo ""
@@ -264,16 +258,13 @@ else
       fi
       printf '請輸入 PASS、FAIL 或 SKIP。\n'
     done
-    printf '一行說明：'
+    printf '一行說明（只寫入 verify/local，不進公開報告）：'
     IFS= read -r m0_4_note || m0_4_note=""
-    m0_4_result="$norm"
-    if [ -z "$m0_4_note" ]; then
-      if [ "$m0_4_result" = "SKIP" ]; then
-        m0_4_note="人工略過"
-      else
-        m0_4_note="（未提供說明）"
-      fi
-    fi
+    case "$norm" in
+      PASS) write_m04_result "PASS" "passed" ;;
+      FAIL) write_m04_result "FAIL" "manual_failed" ;;
+      *) write_m04_result "SKIP" "manual_not_run" ;;
+    esac
     if command -v curl >/dev/null 2>&1; then
       curl -fsS "http://127.0.0.1:7801/report.json?k=${token}" > "$local_dir/diag-report.json" 2>/dev/null || true
     fi
@@ -281,21 +272,48 @@ else
   fi
 fi
 
+if [ -z "$m0_4_note" ]; then
+  m0_4_note="（未提供說明）"
+fi
 m0_4_note="$(printf '%s' "$m0_4_note" | tr $'\n\r\t' '   ')"
-case "$m0_4_result" in
-  PASS|FAIL)
-    if [ -z "$m0_4_note" ]; then
-      m0_4_note="（未提供說明）"
-    fi
-    printf 'RESULT\tM0-4\t%s\t%s\n' "$m0_4_result" "$m0_4_note" > "$m0_4_log"
-    ;;
-  *)
-    if [ -z "$m0_4_note" ]; then
-      m0_4_note="人工略過"
-    fi
-    printf 'RESULT\tM0-4\tSKIP\t%s\n' "$m0_4_note" > "$m0_4_log"
-    ;;
-esac
+printf '%s\n' "$m0_4_note" > "$m0_4_note_file"
+
+engine_version="unknown"
+engine_sha256="unknown"
+if [ -f "$local_dir/engine.env" ]; then
+  engine_version_value="$(sed -n 's/^ENGINE_VERSION=//p' "$local_dir/engine.env" | head -n 1 || true)"
+  if [ -n "$engine_version_value" ]; then
+    engine_version="$engine_version_value"
+  fi
+  engine_sha256_value="$(sed -n 's/^ENGINE_SHA256=//p' "$local_dir/engine.env" | head -n 1 || true)"
+  if [ -n "$engine_sha256_value" ]; then
+    engine_sha256="$engine_sha256_value"
+  fi
+fi
+programs="engine ${engine_version} sha256 ${engine_sha256} ${build_status}"
+
+{
+  echo "== sw_vers =="
+  if command -v sw_vers >/dev/null 2>&1; then sw_vers 2>&1 || true; else uname -srm 2>&1 || true; fi
+  echo "== uname -m =="
+  uname -m 2>&1 || true
+  echo "== hw.model =="
+  sysctl -n hw.model 2>&1 || true
+  echo "== system_profiler Model Identifier =="
+  if command -v system_profiler >/dev/null 2>&1; then
+    system_profiler SPHardwareDataType 2>/dev/null | sed -n 's/.*Model Identifier: *//p' | head -n 1 || true
+  fi
+  echo "== git commit =="
+  echo "$commit_full"
+  echo "== CLAUDE_BIN =="
+  echo "$CLAUDE_BIN"
+  echo "== engine.env =="
+  if [ -f "$local_dir/engine.env" ]; then
+    cat "$local_dir/engine.env" 2>/dev/null || true
+  else
+    echo "缺少 engine.env"
+  fi
+} > "$local_dir/env.txt"
 
 programs="$(printf '%s' "$programs" | tr $'\n\r\t' '   ')"
 {
@@ -307,15 +325,33 @@ programs="$(printf '%s' "$programs" | tr $'\n\r\t' '   ')"
 } > "$local_dir/meta.env"
 
 mkdir -p "$repo_root/verify/reports"
-report_name="${now_file}-${commit_short}.md"
-report_path="$repo_root/verify/reports/$report_name"
+report_name="${ALCA_RUN_ID}-${commit_short}.md"
+report_path="$repo_root/verify/reports/${report_name}"
 report_args=(-results "$s3_log" -results "$s3_status_log" -results "$m0_4_log" -env "$local_dir/meta.env" -out "$report_path")
-if [ -n "$s3_extra_log" ]; then
-  report_args+=(-results "$s3_extra_log")
-fi
-go -C verify run ./cmd/mkreport "${report_args[@]}"
 
-echo "INFO	原始輸出：verify/local/$now_file/"
-echo "INFO	清理摘要：verify/reports/$report_name"
+go -C verify run ./cmd/mkreport "${report_args[@]}" -m0-5 pending
 
+set +e
 go -C verify run ./cmd/reportcheck ../verify/reports
+draft_rc=$?
+set -e
+
+if [ "$draft_rc" -eq 0 ]; then
+  m05_status="pass"
+else
+  m05_status="fail"
+fi
+go -C verify run ./cmd/mkreport "${report_args[@]}" -m0-5 "$m05_status"
+
+set +e
+go -C verify run ./cmd/reportcheck ../verify/reports
+final_rc=$?
+set -e
+
+echo "INFO	原始輸出：verify/local/${ALCA_RUN_ID}/"
+echo "INFO	清理摘要：verify/reports/${report_name}"
+
+if [ "$draft_rc" -ne 0 ] || [ "$final_rc" -ne 0 ]; then
+  echo "INFO	報告檢查未通過（草稿 ${draft_rc}、最終 ${final_rc}），報告與原始檔已保留。"
+  exit 1
+fi
