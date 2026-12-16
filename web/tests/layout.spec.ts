@@ -45,6 +45,8 @@ test('testMobileAndDesktopLayout', async ({ page }, testInfo) => {
   await checkChrome();
   await expectNoHorizontalOverflow(page);
   if (mobile) await expectTouchTargets(page, 'body');
+  // 大標題與標題列不重複：「對話」只以一個看得到的標題出現。
+  await expect(page.getByRole('heading', { name: '對話', exact: true })).toHaveCount(1);
   await page.screenshot({ path: testInfo.outputPath('list.png'), fullPage: true });
 
   // 鍵盤 Tab：第一個可聚焦元件要有看得到的焦點樣式。
@@ -63,9 +65,9 @@ test('testMobileAndDesktopLayout', async ({ page }, testInfo) => {
   await expectNoHorizontalOverflow(page);
   if (mobile) {
     await expect(page.getByRole('button', { name: '返回' })).toBeVisible();
-    // 已知產品問題（回報給 T29）：textarea 本身只有約 35px 高，外框 .composer-box 才有 52px，
-    // 點外框留白不會聚焦輸入框。這裡另外量外框高度，textarea 列為具名例外而不是放寬全頁。
-    await expectTouchTargets(page, 'body', ['訊息']);
+    await expectTouchTargets(page, 'body');
+    const inputHeight = await composer.evaluate((element) => element.getBoundingClientRect().height);
+    expect(inputHeight, '訊息框至少 44px').toBeGreaterThanOrEqual(44);
     const boxHeight = await page.locator('.composer-box').evaluate((element) => element.getBoundingClientRect().height);
     expect(boxHeight).toBeGreaterThanOrEqual(44);
   }
@@ -99,4 +101,7 @@ test('testMobileAndDesktopLayout', async ({ page }, testInfo) => {
   });
   expect(duration.split(',').every((value) => parseFloat(value) <= 0.01), `減少動態下轉場 ${duration}`).toBe(true);
   await page.screenshot({ path: testInfo.outputPath('list-dark.png'), fullPage: true });
+  await list.getByRole('link', { name: /年終簡報製作/ }).click();
+  await expect(page.getByRole('log', { name: '對話內容' })).toContainText('三張投影片');
+  await page.screenshot({ path: testInfo.outputPath('room-dark.png'), fullPage: false });
 });

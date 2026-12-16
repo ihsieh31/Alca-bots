@@ -1,15 +1,35 @@
 import type { JSX } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { Message, Room, Run } from '../../protocol/types';
-import { IconChat, Link, navigate, type PageComponent } from '../../app/router';
-import { createRoom, describeActionError, discardMessage, pendingWorkspaceVersion, retryMessage, sendMessage } from '../../sync/actions';
+import { IconChat, navigate, registerTopbar, useLargeTitle, type Location, type PageComponent } from '../../app/router';
+import { cancelRun, createRoom, describeActionError, discardMessage, pendingWorkspaceVersion, retryMessage, sendMessage } from '../../sync/actions';
 import { watchRoom } from '../../sync/client';
-import { messages, pendingMessages, rooms, runs, snapshotLoaded, terminalRunStates, type PendingMessage } from '../../sync/store';
+import {
+  messages,
+  pendingMessages,
+  previewText,
+  resourceVersion,
+  rooms,
+  runs,
+  snapshotLoaded,
+  terminalRunStates,
+  type PendingMessage,
+} from '../../sync/store';
 import { Button } from '../../ui/Button';
 import { confirm, Sheet } from '../../ui/Confirm';
 import { haptic } from '../../ui/haptics';
 import { EmptyState, InlineError, Skeleton, useStickToBottom } from '../../ui/Status';
-import { RunCard } from '../runs/Controls';
+import { RunCard, runIsStopping } from '../runs/Controls';
+import {
+  baselineSeen,
+  ensureRoomSummaries,
+  markSeen,
+  refreshRoomRuns,
+  relativeTime,
+  roomIsUnread,
+  roomLastMessage,
+  roomRuns,
+} from './summaries';
 
 function NewRoomSheet({ onClose }: { onClose: () => void }) {
   const [title, setTitle] = useState('');
@@ -75,28 +95,206 @@ function NewRoomSheet({ onClose }: { onClose: () => void }) {
   );
 }
 
-function lastMessageText(room: Room): string {
-  const list = room.id ? messages.value[room.id] : undefined;
-  const last = list && list.length > 0 ? list[list.length - 1] : undefined;
-  if (last?.text) return last.text.replace(/\s+/g, ' ');
-  return room.last_seq > 0 ? '點開查看對話' : '還沒有訊息';
+function useNow(intervalMs = 30_000): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), intervalMs);
+    return () => clearInterval(timer);
+  }, [intervalMs]);
+  return now;
 }
 
-function roomIsBusy(room: Room): boolean {
-  const list = room.id ? runs.value[room.id] : undefined;
-  return Boolean(list?.some((run) => !terminalRunStates.includes(run.state)));
+function activeRun(list: Run[]): Run | undefined {
+  const live = list.filter((run) => !terminalRunStates.includes(run.state));
+  return live.length > 0 ? live[live.length - 1] : undefined;
+}
+
+function summaryText(message: Message): string {
+  const text = message.text.replace(/\s+/g, ' ').trim();
+  return message.author_kind === 'user' ? `你：${text}` : text;
+}
+
+const longPressMs = 480;
+
+function RoomRow({ room, now, onMenu }: { room: Room; now: number; onMenu: (room: Room) => void }) {
+  const href = `/rooms/${encodeURIComponent(room.id ?? '')}`;
+  const last = roomLastMessage(room);
+  const live = activeRun(roomRuns(room));
+  const unread = !live && roomIsUnread(room);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const origin = useRef<{ x: number; y: number } | null>(null);
+  const suppressClick = useRef(false);
+
+  function clearTimer() {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+  }
+
+  function openMenu() {
+    suppressClick.current = true;
+    haptic('longpress');
+    onMenu(room);
+  }
+
+  useEffect(() => clearTimer, []);
+
+  let sub: JSX.Element;
+  if (last) sub = <span class="room-row-sub">{summaryText(last)}</span>;
+  else if (room.last_seq > 0) sub = <span class="room-row-sub room-row-sub-loading" aria-label="載入摘要中" />;
+  else sub = <span class="room-row-sub is-muted">還沒有訊息</span>;
+
+  const status = live ? runStatus(live).label : unread ? '有新訊息' : '';
+  return (
+    <a
+      href={href}
+      class={`list-item room-row ${unread ? 'is-unread' : ''}`}
+      aria-label={[room.title || '未命名對話', status].filter(Boolean).join('，')}
+      onClick={(event) => {
+        if (suppressClick.current) {
+          suppressClick.current = false;
+          event.preventDefault();
+          return;
+        }
+        if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        navigate(href);
+      }}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        clearTimer();
+        if (!suppressClick.current) openMenu();
+      }}
+      onTouchStart={(event) => {
+        const touch = event.touches[0];
+        origin.current = touch ? { x: touch.clientX, y: touch.clientY } : null;
+        suppressClick.current = false;
+        clearTimer();
+        timer.current = setTimeout(() => {
+          timer.current = null;
+          openMenu();
+        }, longPressMs);
+      }}
+      onTouchMove={(event) => {
+        const touch = event.touches[0];
+        if (!touch || !origin.current) return;
+        if (Math.abs(touch.clientX - origin.current.x) > 10 || Math.abs(touch.clientY - origin.current.y) > 10) clearTimer();
+      }}
+      onTouchEnd={clearTimer}
+      onTouchCancel={clearTimer}
+    >
+      <span class="room-avatar" aria-hidden="true">
+        {(room.title || '對').slice(0, 1)}
+      </span>
+      <span class="room-row-body">
+        <span class="room-row-line">
+          <span class="room-row-title">{room.title || '未命名對話'}</span>
+          {last ? (
+            <time class="room-row-time" dateTime={last.created_at}>
+              {relativeTime(last.created_at, now)}
+            </time>
+          ) : null}
+        </span>
+        <span class="room-row-line">
+          {sub}
+          {live ? (
+            <span class="room-row-live" aria-hidden="true">
+              <i />
+            </span>
+          ) : unread ? (
+            <span class="room-row-unread" aria-hidden="true" />
+          ) : null}
+        </span>
+      </span>
+    </a>
+  );
+}
+
+function RoomMenu({ room, onClose }: { room: Room; onClose: () => void }) {
+  const href = `/rooms/${encodeURIComponent(room.id ?? '')}`;
+  const unread = roomIsUnread(room);
+  return (
+    <Sheet title={room.title || '未命名對話'} onClose={onClose}>
+      <div class="sheet-menu" role="menu">
+        <button
+          type="button"
+          role="menuitem"
+          class="sheet-menu-item"
+          onClick={() => {
+            onClose();
+            navigate(href);
+          }}
+        >
+          開啟對話
+        </button>
+        {unread && room.id ? (
+          <button
+            type="button"
+            role="menuitem"
+            class="sheet-menu-item"
+            onClick={() => {
+              if (room.id) markSeen(room.id, room.last_seq);
+              haptic('toggle');
+              onClose();
+            }}
+          >
+            標為已讀
+          </button>
+        ) : null}
+        <button type="button" role="menuitem" class="sheet-menu-item is-cancel" onClick={onClose}>
+          取消
+        </button>
+      </div>
+    </Sheet>
+  );
+}
+
+function ChatIllustration() {
+  return (
+    <svg class="empty-art" viewBox="0 0 160 120" aria-hidden="true">
+      <circle cx="80" cy="62" r="52" class="art-halo" />
+      <rect x="30" y="30" width="78" height="44" rx="16" class="art-card" />
+      <rect x="44" y="45" width="40" height="6" rx="3" class="art-line" />
+      <rect x="44" y="56" width="26" height="6" rx="3" class="art-line is-soft" />
+      <path d="M48 74 40 88l20-14" class="art-card" />
+      <rect x="68" y="58" width="64" height="38" rx="14" class="art-accent" />
+      <circle cx="88" cy="77" r="3.5" class="art-dot" />
+      <circle cx="100" cy="77" r="3.5" class="art-dot" />
+      <circle cx="112" cy="77" r="3.5" class="art-dot" />
+    </svg>
+  );
 }
 
 function RoomList() {
   const [creating, setCreating] = useState(false);
+  const [menuRoom, setMenuRoom] = useState<Room | null>(null);
+  const headingRef = useLargeTitle<HTMLHeadingElement>();
   const list = rooms.value;
+  const now = useNow();
+  const runsVersion = resourceVersion('runs');
+  const roomKey = list.map((room) => `${room.id}:${room.last_seq}`).join('|');
+
+  useEffect(() => {
+    baselineSeen(list);
+    ensureRoomSummaries(list);
+  }, [roomKey]);
+
+  useEffect(() => {
+    refreshRoomRuns(rooms.peek());
+  }, [runsVersion, roomKey]);
 
   if (!snapshotLoaded.value && list.length === 0) {
     return (
       <div class="room-list-page" aria-busy="true">
-        <Skeleton lines={2} avatar />
-        <Skeleton lines={2} avatar />
-        <Skeleton lines={2} avatar />
+        <div class="page-head">
+          <h2 class="page-heading" ref={headingRef}>
+            對話
+          </h2>
+        </div>
+        <div class="list skeleton-list">
+          <Skeleton lines={2} avatar />
+          <Skeleton lines={2} avatar />
+          <Skeleton lines={2} avatar />
+        </div>
       </div>
     );
   }
@@ -104,14 +302,19 @@ function RoomList() {
   return (
     <div class="room-list-page">
       <div class="page-head">
-        <h2 class="page-heading">對話</h2>
+        <h2 class="page-heading" ref={headingRef}>
+          對話
+        </h2>
         <Button variant="primary" size="sm" haptic="tap" aria-label="新對話" onPress={() => setCreating(true)}>
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
           新對話
         </Button>
       </div>
       {list.length === 0 ? (
         <EmptyState
-          icon={<IconChat />}
+          art={<ChatIllustration />}
           title="還沒有對話"
           detail="開一段新對話，交代工作給你的 bot。"
           action={
@@ -124,24 +327,102 @@ function RoomList() {
         <ul class="list room-list" aria-label="對話列表">
           {list.map((room) => (
             <li key={room.id} class="list-enter">
-              <Link href={`/rooms/${encodeURIComponent(room.id ?? '')}`} class="list-item room-row">
-                <span class="room-avatar" aria-hidden="true">
-                  {(room.title || '對').slice(0, 1)}
-                </span>
-                <span class="room-row-body">
-                  <span class="room-row-title">{room.title || '未命名對話'}</span>
-                  <span class="room-row-sub">{lastMessageText(room)}</span>
-                </span>
-                {roomIsBusy(room) ? <span class="room-row-live" role="img" aria-label="執行中" /> : null}
-              </Link>
+              <RoomRow room={room} now={now} onMenu={setMenuRoom} />
             </li>
           ))}
         </ul>
       )}
       {creating ? <NewRoomSheet onClose={() => setCreating(false)} /> : null}
+      {menuRoom ? <RoomMenu room={menuRoom} onClose={() => setMenuRoom(null)} /> : null}
     </div>
   );
 }
+
+interface RunStatus {
+  label: string;
+  tone: 'active' | 'waiting' | 'success' | 'danger' | 'neutral';
+  live: boolean;
+}
+
+function runStatus(run: Run): RunStatus {
+  if (runIsStopping(run)) return { label: '停止中', tone: 'waiting', live: true };
+  const hasPreview = run.id ? previewText(run.id) !== null : false;
+  switch (run.state) {
+    case 'queued':
+      return { label: '排隊中', tone: 'neutral', live: true };
+    case 'starting':
+      return { label: '思考中', tone: 'active', live: true };
+    case 'running':
+      return { label: hasPreview ? '執行中' : '思考中', tone: 'active', live: true };
+    case 'waiting_approval':
+      return { label: '等待核准', tone: 'waiting', live: true };
+    case 'parked':
+      return { label: '暫停中', tone: 'waiting', live: true };
+    case 'completed':
+      return { label: '已完成', tone: 'success', live: false };
+    case 'failed':
+      return { label: '失敗', tone: 'danger', live: false };
+    case 'cancelled':
+      return { label: '已取消', tone: 'neutral', live: false };
+    case 'interrupted':
+      return { label: '已中斷', tone: 'danger', live: false };
+    default:
+      return { label: String(run.state), tone: 'neutral', live: false };
+  }
+}
+
+function latestRun(list: Run[]): Run | undefined {
+  return activeRun(list) ?? list[list.length - 1];
+}
+
+function RoomHeaderStatus({ current }: { current: Location }) {
+  const id = current.params.id ?? '';
+  const room = rooms.value.find((item) => item.id === id);
+  const run = latestRun(runs.value[id] ?? []);
+  const status = run ? runStatus(run) : null;
+  const stopping = run ? runIsStopping(run) : false;
+  const canCancel = Boolean(run && status?.live && !stopping);
+
+  async function onCancel() {
+    if (!run) return;
+    try {
+      await cancelRun(run);
+      haptic('success');
+    } catch {
+      haptic('error');
+    }
+  }
+
+  return (
+    <>
+      <div class="topbar-titles">
+        <h1 class="topbar-title is-stacked">{room?.title || '對話'}</h1>
+        <p class={`topbar-sub tone-${status?.tone ?? 'neutral'}`} role="status" aria-label={status ? `執行狀態：${status.label}` : '主 bot'}>
+          {status?.live ? <span class="topbar-live" aria-hidden="true" /> : null}
+          <span>主 bot</span>
+          {status ? (
+            <>
+              <span aria-hidden="true"> · </span>
+              <span class="topbar-state">{status.label}</span>
+            </>
+          ) : null}
+        </p>
+      </div>
+      <div class="topbar-trailing">
+        {canCancel ? (
+          <Button variant="ghost" size="sm" class="topbar-cancel" aria-label="取消執行" busyLabel="取消中" onPress={onCancel}>
+            <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="currentColor">
+              <rect x="6" y="6" width="12" height="12" rx="2.5" />
+            </svg>
+            取消
+          </Button>
+        ) : null}
+      </div>
+    </>
+  );
+}
+
+registerTopbar('room', RoomHeaderStatus);
 
 function formatTime(value: string): string {
   const date = new Date(value);
@@ -226,10 +507,6 @@ function buildTimeline(list: Message[], runList: Run[], pending: PendingMessage[
   return items;
 }
 
-function prefersNewlineOnEnter(): boolean {
-  return Boolean(globalThis.matchMedia?.('(pointer: coarse)').matches);
-}
-
 function Composer({ room }: { room: Room }) {
   const [text, setText] = useState('');
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -239,7 +516,7 @@ function Composer({ room }: { room: Room }) {
     const element = ref.current;
     if (!element) return;
     element.style.height = 'auto';
-    element.style.height = `${Math.min(element.scrollHeight, 180)}px`;
+    element.style.height = `${Math.min(Math.max(element.scrollHeight, 44), 180)}px`;
   }, [text]);
 
   function submit() {
@@ -255,7 +532,6 @@ function Composer({ room }: { room: Room }) {
 
   function onKeyDown(event: KeyboardEvent) {
     if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return;
-    if (prefersNewlineOnEnter() && !(event.metaKey || event.ctrlKey)) return;
     event.preventDefault();
     submit();
   }
@@ -273,7 +549,15 @@ function Composer({ room }: { room: Room }) {
           下一則訊息會帶工作區版本 <code>{version.slice(0, 12)}</code>
         </div>
       ) : null}
-      <div class="composer-box">
+      <div
+        class="composer-box"
+        onMouseDown={(event) => {
+          const target = event.target as HTMLElement;
+          if (target.closest('button, textarea')) return;
+          event.preventDefault();
+          ref.current?.focus();
+        }}
+      >
         <label class="sr-only" for="composer-input">
           訊息
         </label>
@@ -289,7 +573,7 @@ function Composer({ room }: { room: Room }) {
           onInput={(event) => setText((event.currentTarget as HTMLTextAreaElement).value)}
           onKeyDown={onKeyDown}
         />
-        <button type="submit" class="composer-send" aria-label="送出" disabled={text.trim() === ''}>
+        <button type="submit" class="composer-send" aria-label="送出" disabled={text.trim() === ''} onMouseDown={(event) => event.preventDefault()}>
           <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 19V5M5.5 11.5 12 5l6.5 6.5" />
           </svg>
@@ -308,6 +592,11 @@ function RoomDetail({ id }: { id: string }) {
   const timeline = useMemo(() => buildTimeline(list, runList, pending), [list, runList, pending]);
   const lastRunSignature = runList.map((run) => `${run.id}:${run.state}`).join('|');
   const { ref, atBottom, scrollToBottom } = useStickToBottom<HTMLDivElement>(`${timeline.length}:${lastRunSignature}`);
+  const lastSeq = room?.last_seq ?? 0;
+
+  useEffect(() => {
+    if (room?.id) markSeen(room.id, lastSeq);
+  }, [room?.id, lastSeq]);
 
   if (!room) {
     if (!snapshotLoaded.value) {

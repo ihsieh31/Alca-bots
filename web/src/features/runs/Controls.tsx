@@ -6,6 +6,7 @@ import { previewText, terminalRunStates } from '../../sync/store';
 import { Button } from '../../ui/Button';
 import { confirm } from '../../ui/Confirm';
 import { haptic } from '../../ui/haptics';
+import { useSmoothText } from '../../ui/motion';
 import { InlineError, RunStateBadge } from '../../ui/Status';
 
 export function runIsStopping(run: Run): boolean {
@@ -34,6 +35,7 @@ export function RunCard({ run }: { run: Run }) {
   const stopping = runIsStopping(run);
   const terminal = runIsTerminal(run);
   const preview = run.id && !terminal ? previewText(run.id) : null;
+  const smoothPreview = useSmoothText(preview ?? '');
 
   useEffect(() => {
     settleStopping(run);
@@ -101,7 +103,7 @@ export function RunCard({ run }: { run: Run }) {
       ) : null}
       {preview ? (
         <p class="run-card-preview" aria-live="off">
-          {preview}
+          {smoothPreview}
           <span class="caret" aria-hidden="true" />
         </p>
       ) : !terminal && !stopping ? (

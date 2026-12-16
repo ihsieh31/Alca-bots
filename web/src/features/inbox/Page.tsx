@@ -1,8 +1,9 @@
 import { useRef, useState } from 'preact/hooks';
-import type { AccessRequest } from '../../protocol/types';
-import { IconInbox, navigate, type PageComponent } from '../../app/router';
+import type { AccessRequest, Items, Run } from '../../protocol/types';
+import { IconInbox, navigate, useLargeTitle, type PageComponent } from '../../app/router';
+import { request } from '../../sync/client';
 import { cancelRequest, createRequest, decideRequest, describeActionError, downloadDelivery, validateLogicalPath } from '../../sync/actions';
-import { findRun, isAdmin, me, requests, snapshotLoaded, users } from '../../sync/store';
+import { findRun, isAdmin, me, requests, rooms, setRoomRuns, snapshotLoaded, users } from '../../sync/store';
 import { Button } from '../../ui/Button';
 import { confirm, Sheet } from '../../ui/Confirm';
 import { haptic } from '../../ui/haptics';
@@ -27,7 +28,21 @@ function personName(userId: string | undefined): string {
   if (!userId) return '未知成員';
   if (userId === me.value?.user.id) return '我';
   const user = users.value.find((item) => item.id === userId);
-  return user?.display_name || user?.name || '成員';
+  return user?.display_name || user?.name || `成員 ${userId}`;
+}
+
+// Client API 沒有 GET /runs/{id}；原 run 不在記憶體時，逐房查 /runs?room_id= 找出它所在的房間。
+async function locateRunRoom(runId: string): Promise<string | undefined> {
+  const known = findRun(runId)?.room_id;
+  if (known) return known;
+  for (const room of rooms.peek()) {
+    if (!room.id) continue;
+    const page = await request<Items<Run>>(`/runs?room_id=${encodeURIComponent(room.id)}`);
+    const list = page.items ?? [];
+    setRoomRuns(room.id, list);
+    if (list.some((run) => run.id === runId)) return room.id;
+  }
+  return undefined;
 }
 
 function formatDate(value: string): string {
@@ -108,7 +123,24 @@ function DecideCard({ item }: { item: AccessRequest }) {
 function SentCard({ item }: { item: AccessRequest }) {
   const [error, setError] = useState<string | null>(null);
   const files = item.delivery?.files ?? [];
-  const sourceRoom = item.source_run_id ? findRun(item.source_run_id)?.room_id : undefined;
+  const sourceRunId = item.source_run_id;
+
+  async function openSource() {
+    if (!sourceRunId) return;
+    setError(null);
+    try {
+      const roomId = await locateRunRoom(sourceRunId);
+      if (!roomId) {
+        haptic('error');
+        setError('找不到原本的工作，它所在的對話可能已經不在了。');
+        return;
+      }
+      navigate(`/rooms/${encodeURIComponent(roomId)}`);
+    } catch (failure) {
+      haptic('error');
+      setError(describeActionError(failure));
+    }
+  }
 
   async function withdraw() {
     setError(null);
@@ -163,8 +195,8 @@ function SentCard({ item }: { item: AccessRequest }) {
       ) : null}
       <InlineError text={error} />
       <div class="request-actions">
-        {sourceRoom ? (
-          <Button variant="secondary" aria-label="回到原本的工作" onPress={() => navigate(`/rooms/${encodeURIComponent(sourceRoom)}`)}>
+        {sourceRunId ? (
+          <Button variant="secondary" aria-label="回到原本的工作" busyLabel="尋找中" onPress={openSource}>
             回到原本的工作
           </Button>
         ) : null}
@@ -186,6 +218,7 @@ function NewRequestSheet({ onClose }: { onClose: () => void }) {
   const [description, setDescription] = useState('');
   const [reason, setReason] = useState('');
   const [paths, setPaths] = useState('');
+  const [sourceRun, setSourceRun] = useState('');
   const [errors, setErrors] = useState<Record<string, string | null>>({});
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
@@ -211,7 +244,14 @@ function NewRequestSheet({ onClose }: { onClose: () => void }) {
     inFlight.current = true;
     setBusy(true);
     try {
-      await createRequest({ owner_user_id: owner.trim(), description: description.trim(), reason: reason.trim(), paths: list });
+      const source = sourceRun.trim();
+      await createRequest({
+        owner_user_id: owner.trim(),
+        description: description.trim(),
+        reason: reason.trim(),
+        paths: list,
+        ...(source ? { source_run_id: source } : {}),
+      });
       haptic('success');
       onClose();
     } catch (failure) {
@@ -294,6 +334,20 @@ function NewRequestSheet({ onClose }: { onClose: () => void }) {
           />
           <InlineError text={errors.paths ?? null} />
         </label>
+        <label class="field">
+          <span class="field-label">
+            來源工作 <span class="field-optional">選填</span>
+          </span>
+          <input
+            class="input"
+            aria-label="來源工作"
+            placeholder="run ID，交付後可從這裡回到那個工作"
+            autocapitalize="off"
+            spellcheck={false}
+            value={sourceRun}
+            onInput={(event) => setSourceRun((event.currentTarget as HTMLInputElement).value)}
+          />
+        </label>
         <InlineError text={errors.form ?? null} />
         <div class="sheet-actions">
           <Button variant="ghost" onPress={onClose}>
@@ -310,6 +364,7 @@ function NewRequestSheet({ onClose }: { onClose: () => void }) {
 
 const InboxPage: PageComponent = () => {
   const [creating, setCreating] = useState(false);
+  const titleRef = useLargeTitle<HTMLHeadingElement>();
   const myId = me.value?.user.id;
   const all = requests.value;
   const toDecide = all.filter((item) => item.owner_user_id === myId && item.state === 'pending');
@@ -328,7 +383,9 @@ const InboxPage: PageComponent = () => {
   return (
     <div class="inbox-page">
       <div class="page-head">
-        <h2 class="page-heading">收件匣</h2>
+        <h2 class="page-heading" ref={titleRef}>
+          收件匣
+        </h2>
         <Button variant="primary" size="sm" haptic="tap" aria-label="新增請求" onPress={() => setCreating(true)}>
           新增請求
         </Button>

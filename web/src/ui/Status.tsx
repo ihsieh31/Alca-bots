@@ -26,15 +26,20 @@ export function Skeleton({ lines = 3, avatar = false }: { lines?: number; avatar
 
 export interface EmptyStateProps {
   icon?: ComponentChildren;
+  art?: ComponentChildren;
   title: string;
   detail?: ComponentChildren;
   action?: ComponentChildren;
 }
 
-export function EmptyState({ icon, title, detail, action }: EmptyStateProps) {
+export function EmptyState({ icon, art, title, detail, action }: EmptyStateProps) {
   return (
     <div class="empty-state">
-      {icon ? (
+      {art ? (
+        <div class="empty-art-wrap" aria-hidden="true">
+          {art}
+        </div>
+      ) : icon ? (
         <div class="empty-icon" aria-hidden="true">
           {icon}
         </div>
@@ -128,13 +133,15 @@ export function RunStateBadge({ state }: { state: RunState }) {
   );
 }
 
+// 對話捲動：使用者在底部時，新內容（含串流長高）自動貼底；往上捲之後不搶回，改顯示「跳到最新」。
+// 用 callback ref，房間晚一步載入、捲動容器才掛上時也能綁定。
 export function useStickToBottom<T extends HTMLElement>(dependency: unknown, threshold = 72) {
-  const ref = useRef<T>(null);
+  const [element, setElement] = useState<T | null>(null);
   const pinned = useRef(true);
   const [atBottom, setAtBottom] = useState(true);
+  const ref = useCallback((node: T | null) => setElement(node), []);
 
   useEffect(() => {
-    const element = ref.current;
     if (!element) return;
     const onScroll = () => {
       const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
@@ -143,22 +150,48 @@ export function useStickToBottom<T extends HTMLElement>(dependency: unknown, thr
       setAtBottom(next);
     };
     element.addEventListener('scroll', onScroll, { passive: true });
-    return () => element.removeEventListener('scroll', onScroll);
-  }, [threshold]);
+    element.scrollTop = element.scrollHeight;
+    let observer: ResizeObserver | null = null;
+    let mutations: MutationObserver | null = null;
+    if (typeof ResizeObserver === 'function') {
+      const sizes = new ResizeObserver(() => {
+        if (pinned.current) element.scrollTop = element.scrollHeight;
+      });
+      observer = sizes;
+      const observeChildren = () => {
+        sizes.disconnect();
+        sizes.observe(element);
+        for (const child of Array.from(element.children)) sizes.observe(child);
+      };
+      observeChildren();
+      // 空狀態換成時間軸這類子節點替換時，重新觀察新的子節點，串流長高才會繼續貼底。
+      if (typeof MutationObserver === 'function') {
+        mutations = new MutationObserver(observeChildren);
+        mutations.observe(element, { childList: true });
+      }
+    }
+    return () => {
+      element.removeEventListener('scroll', onScroll);
+      observer?.disconnect();
+      mutations?.disconnect();
+    };
+  }, [element, threshold]);
 
   useLayoutEffect(() => {
-    const element = ref.current;
-    if (element && pinned.current) element.scrollTop = element.scrollHeight;
-  }, [dependency]);
-
-  const scrollToBottom = useCallback((smooth = true) => {
-    const element = ref.current;
     if (!element) return;
-    pinned.current = true;
-    setAtBottom(true);
-    const reduce = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    element.scrollTo({ top: element.scrollHeight, behavior: smooth && !reduce ? 'smooth' : 'auto' });
-  }, []);
+    if (pinned.current) element.scrollTop = element.scrollHeight;
+  }, [element, dependency]);
+
+  const scrollToBottom = useCallback(
+    (smooth = true) => {
+      if (!element) return;
+      pinned.current = true;
+      setAtBottom(true);
+      const reduce = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      element.scrollTo({ top: element.scrollHeight, behavior: smooth && !reduce ? 'smooth' : 'auto' });
+    },
+    [element],
+  );
 
   return { ref, atBottom, scrollToBottom };
 }
