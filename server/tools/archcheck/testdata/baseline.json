@@ -1,0 +1,39 @@
+{
+  "migrations": {
+    "server/internal/domain/identity/schema/001_users.sql": {
+      "tables": {
+        "users": {
+          "columns": {
+            "id": "TEXT NOT NULL PRIMARY KEY",
+            "owner_id": "TEXT NOT NULL"
+          }
+        }
+      }
+    }
+  },
+  "exports": {
+    "server/pkg/protocol/types.go": {
+      "Principal": "struct{UserID string; Capabilities []string}",
+      "NewID": "func(string) (string, error)"
+    }
+  },
+  "api": {
+    "routes": {
+      "GET /api/v1/me": {"capability": "", "response": "User"}
+    },
+    "rpc": {
+      "helper.create_owner": {"request": "UserSpec", "response": "User"}
+    },
+    "events": {
+      "user.created": {"publisher": "identity", "fields": "user_id"}
+    },
+    "protocol": {
+      "Principal": {"user_id": "string", "capabilities": "string[]"}
+    }
+  },
+  "names": [
+    "UserService",
+    "GET /api/v1/me",
+    "user.created"
+  ]
+}

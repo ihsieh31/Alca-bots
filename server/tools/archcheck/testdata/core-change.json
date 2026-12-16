@@ -1,0 +1,13 @@
+{
+  "migrations": {},
+  "exports": {},
+  "api": {"routes": {}, "rpc": {}, "events": {}, "protocol": {}},
+  "names": [],
+  "changes": [
+    {
+      "kind": "core",
+      "file": "server/internal/foundation/store/store.go",
+      "description": "放寬寫入交易邊界"
+    }
+  ]
+}
