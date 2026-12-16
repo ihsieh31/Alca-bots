@@ -615,14 +615,11 @@ func (d *Directory) Principal(ctx context.Context, userID string) (protocol.Prin
 	if record.State != "active" {
 		return protocol.Principal{}, ErrForbidden
 	}
-	capabilities := []string{"room.read", "room.post", "bot.manage", "task.delegate", "team.ask", "files.request", "credential.manage"}
-	if record.Role == "owner" || record.Role == "admin" {
-		capabilities = append(capabilities, "admin.read", "admin.manage", "approval.decide", "grant.decide", "visibility.set")
-	}
-	if record.Role == "owner" {
-		capabilities = append(capabilities, "admin.roles")
-	}
-	return protocol.Principal{UserID: record.ID, Role: record.Role, Capabilities: capabilities}, nil
+	return protocol.Principal{
+		UserID:       record.ID,
+		Role:         record.Role,
+		Capabilities: capabilitiesForRole(record.Role),
+	}, nil
 }
 
 // PendingDisables 回傳仍需FinishDisable的使用者。

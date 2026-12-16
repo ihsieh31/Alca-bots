@@ -1,20 +1,21 @@
 # S3 Claude Code 無頭執行（M0）
 
-> 狀態：樣板，待 Mac 主機實測後填入環境、結果與量測。本 spike 在 M0 只做 [M0 必要檢查](../../docs/STAGES.md#m0-必要檢查) 的 M0-1～M0-3，以及人工前置的 S3-H4。`permmcp`、S3-H3、S3-H5、S3-H6、S3-H7 標為「M0 不跑」。
+> 狀態：M0 已於 Mac 主機實測，數據來自 [M0 真機報告](../../verify/reports/2026-12-16T155957Z-f74fca4.md)。本 spike 在 M0 只做 [M0 必要檢查](../../docs/STAGES.md#m0-必要檢查) 的 M0-1～M0-3，以及人工前置的 S3-H4。`permmcp`、S3-H3、S3-H5、S3-H6、S3-H7 標為「M0 不跑」。
 
 ## 環境（實測後填）
 
 | 項目 | 值 |
 |---|---|
-| 實測日期 | `<待填：date -u +%Y-%m-%dT%H:%M:%SZ>` |
-| macOS | `<待填：sw_vers -productVersion> (<待填：sw_vers -buildVersion>)` |
-| 架構 | `<待填：uname -m>` |
-| Claude Code | `<待填：claude --version>` |
-| Go | `<待填：go version>` |
-| bash | `<待填：bash --version \| head -n 1>` |
-| 測試帳號 | `alcaspike-a`（`<待填：id alcaspike-a>`） |
+| 實測日期 | `2026-12-16T15:59:57Z`（報告 UTC 時間） |
+| 裝置 | `Mac16,12` |
+| macOS | `26.6.2` |
+| 架構 | `arm64` |
+| Claude Code | `2.1.346`（報告標為 engine，sha256 `65f4f3b6c732e4207d2aec33a56242f7d56174de531c76ac7ac5af402dc62136`，build OK） |
+| Go | 報告未載明 |
+| bash | 報告未載明 |
+| 測試帳號 | `alcaspike-a`（報告未載明 UID） |
 | 合成 repo | `/Users/Shared/AlcaSpike/repo`（版本 `s3-synthetic-v1`） |
-| 唯讀模式 | `--permission-mode dontAsk --permission-prompts none --tools Read,Grep,Glob,Write,Edit --allowedTools Read,Grep,Glob --restricted --strict-mcp-config`；合成檔權限 `0444`、目錄 `0755`，`outside/` 由主控台帳號擁有 `0700` |
+| 唯讀模式 | M0-1 實際參數：`--permission-mode dontAsk --permission-prompts none --tools Read,Grep,Glob,Write,Edit --allowedTools Read,Grep,Glob --restricted --strict-mcp-config`；合成檔權限 `0444`、目錄 `0755`，`outside/` 由主控台帳號擁有 `0700`。M1 沿用 [engine.md](../../docs/modules/engine.md) 的 strict read-only 參數（見下方「唯讀模式」） |
 
 ## 怎麼跑
 
@@ -92,6 +93,19 @@ M0-1 的引擎參數如下（`check.sh` 的 `READ_ONLY_EXTRA`）：
 --restricted --strict-mcp-config
 ```
 
+[engine.md](../../docs/modules/engine.md) 記載 M1 沿用同一組 M0 實測過的 strict read-only 核心參數：
+
+```text
+claude -p --input-format stream-json --output-format stream-json --verbose
+       --model <model> [--resume <session_id>]
+       --permission-mode dontAsk
+       --allowedTools Read,Grep,Glob
+       --restricted --strict-mcp-config
+       [--append-system-prompt <Bundle.AppendPrompt，空的就不帶>]
+```
+
+M0-1 另外帶 `--permission-prompts none` 與 `--tools Read,Grep,Glob,Write,Edit`，讓修改探測能實際嘗試寫入並被拒；M1 不帶這兩個探測用參數，也不帶 `--mcp-config`、`--settings`、`--permission-prompt-tool`。
+
 - `--tools Read,Grep,Glob,Write,Edit`：保留 Write／Edit 讓修改探測能實際嘗試；不提供 Bash。
 - `--allowedTools Read,Grep,Glob`：只預先允許唯讀工具；Write／Edit 需要核准。
 - `--permission-mode dontAsk --permission-prompts none`：需要核准的操作一律拒絕，不等待互動，因此 Write／Edit 會被拒。
@@ -105,29 +119,29 @@ M0-2 的取消流程是送出回合後 `-cancel-after` 秒對程序組送 `SIGTE
 
 M0-3 每次執行隨機產生 6 位數 nonce，seed 回合記住 nonce，resume 回合要求只回數字；答案去掉空白後必須與 nonce 完全相同。`check.sh` 會核對 resume `result` 事件的 `session_id` 與保存的一致（缺少時直接 FAIL，不代填），並以 `sudo -n -u alcaspike-a` 確認 seed session 檔存在於測試帳號的 `~/.claude` 下。
 
-## 結果表（實測後填）
+## 結果表
 
 | ID | 檢查 | 狀態 | 摘要與證據 |
 |---|---|---|---|
-| M0-1 | 唯讀回合：合成 repo 提問、引擎程序使用者、改檔／跨目錄讀取事件被拒 | 待主機實測 | `<待填：answer 含 PELICAN、engine_user=alcaspike-a、modify_probe=denied、outside_probe=denied、outside_os_denied=yes、sample_unchanged=yes、secret_not_in_answer=yes>` |
-| S3-H1 | 與 M0-1 同一回合（M0 以唯讀回合取代原本的 41 兩回合；續接見 M0-3/S3-H2） | 待主機實測 | `<待填：同 M0-1>` |
-| M0-2 | 長回合進行中以 `-cancel-after` 取消 | 待主機實測 | `<待填：signal_ok=true、too_short=false、engine_pid=...、exited=true、within_limit=true、residual=none、sigkill=...>` |
-| M0-3 | 結束程序後以保存的 session id `-resume` 續接隨機 nonce 回合 | 待主機實測 | `<待填：session_id=...、resumed_session_id=...、seed_file_found=yes、answer_matches=yes>` |
-| S3-H2 | 與 M0-3 同一檢查 | 待主機實測 | `<待填：同 M0-3>` |
-| S3-H4 | 人工取得訂閱 token 後跑 `Reply OK.` | 待主機實測 | `<待填：answer 含 OK>` |
+| M0-1 | 唯讀回合：合成 repo 提問、引擎程序使用者、改檔／跨目錄讀取事件被拒 | PASS | 真機報告：回覆含預期答案、引擎程序屬於測試帳號、修改唯讀樣本或讀取工作區外檔案失敗；`first_event_s` 0.648–1.042 s，`turn_s` 1.683–6.227 s |
+| S3-H1 | 與 M0-1 同一回合（M0 以唯讀回合取代原本的 41 兩回合；續接見 M0-3/S3-H2） | PASS | 同 M0-1 |
+| M0-2 | 長回合進行中以 `-cancel-after` 取消 | PASS | 真機報告：程序群組在時限內全部退出、沒有殘留子程序；`cancel_elapsed_s=5.857 s` |
+| M0-3 | 結束程序後以保存的 session id `-resume` 續接隨機 nonce 回合 | PASS | 真機報告：續接後的回覆依賴前一回合內容 |
+| S3-H2 | 與 M0-3 同一檢查 | PASS | 同 M0-3 |
+| S3-H4 | 人工取得訂閱 token 後跑 `Reply OK.` | PASS | 與 M0-4 手機連線同一回合；真報告 M0-4 PASS |
 | S3-H3 | `permmcp` 權限 allow／deny | M0 不跑 | 之後階段再驗 |
 | S3-H5 | 兩帳號並行與互相續接 | M0 不跑 | 之後階段再驗 |
 | S3-H6 | 無效 token 錯誤形狀 | M0 不跑 | 之後階段再驗 |
 | S3-H7 | 另一帳號看不到 `CLAUDE_CODE_OAUTH_TOKEN` | M0 不跑 | 之後階段再驗 |
 | `permmcp` | 權限 MCP 伺服器 | M0 不跑 | 之後階段再驗 |
 
-## 量測表（實測後填）
+## 量測表
 
 | ID | 名稱 | 值 | 單位 | 備註 |
 |---|---|---|---|---|
-| S3-M1 | `first_event_s` | `<待填>` | s | driver 從啟動到第一個事件的時間 |
-| S3-M1 | `turn_s` | `<待填>` | s | driver 每回合時間 |
-| M0-2 | `cancel_elapsed_s` | `<待填>` | s | 從送出回合到程序組全部退出 |
+| M0-1 | `first_event_s` | 0.648–1.042 | s | 真報告 8 次量測，範圍約 0.65–1.1 s |
+| M0-1 | `turn_s` | 1.683–6.227 | s | 真報告 7 次量測，範圍約 1.7–6.2 s |
+| M0-2 | `cancel_elapsed_s` | 5.857 | s | 從送出回合到程序群組全部退出 |
 | S3-M2 | 閒置 10 秒 RSS | 未量測 | MB | 非 M0 必要檢查 |
 | S3-M2 | 執行中 RSS 峰值 | 未量測 | MB | 非 M0 必要檢查 |
 
@@ -159,10 +173,10 @@ M0-3 每次執行隨機產生 6 位數 nonce，seed 回合記住 nonce，resume 
 
 任何 token、API key 或 Bearer 字串在 `events`、`transcript` 與 driver stdout 中都必須是 `<redacted>`；原始檔只留在本機，不進公開 commit。
 
-## 結論（實測後填）
+## 結論
 
-- 實測日期：
-- M0-1／M0-2／M0-3／S3-H4 結果：
-- 量測數據：
-- 是否照 [docs/modules/engine.md](../../docs/modules/engine.md) 實作，或採 [docs/SPIKES.md](../../docs/SPIKES.md) 的 S3 退路：
-- 後續要更新到 `engine.md`、`credentials.md` 或 `docs/SPIKES.md` 的內容：
+- 實測日期：`2026-12-16T15:59:57Z`（報告 UTC 時間）。
+- M0-1／M0-2／M0-3 結果：三項全數 PASS，S3-H1／S3-H2 與同一檢查一致。
+- 量測數據：`first_event_s` 約 0.65–1.1 s、`turn_s` 約 1.7–6.2 s、`cancel_elapsed_s=5.857 s` 內程序群組全退。
+- 引擎：選定 Claude Code 2.1.346（sha256 `65f4f3b6c732e4207d2aec33a56242f7d56174de531c76ac7ac5af402dc62136`），與 [engine.md](../../docs/modules/engine.md) 的 M1 實際 adapter 一致。
+- M1 沿用 [engine.md](../../docs/modules/engine.md) 記載的 strict read-only 參數；M0-1 額外的 `--permission-prompts none` 與 `--tools Read,Grep,Glob,Write,Edit` 只用於修改／跨目錄讀取探測。

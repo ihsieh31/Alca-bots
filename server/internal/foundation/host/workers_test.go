@@ -2,11 +2,14 @@ package host
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -275,7 +278,7 @@ type testWorkerEnv struct {
 
 func newTestWorkerEnv(t *testing.T) *testWorkerEnv {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "alca-t08-")
+	dir, err := os.MkdirTemp("/private/tmp", "alca-t08-")
 	if err != nil {
 		t.Fatalf("建立暫存目錄: %v", err)
 	}
@@ -292,7 +295,7 @@ func newTestWorkerEnv(t *testing.T) *testWorkerEnv {
 	}
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
 	if err != nil {
-		t.Fatalf("建立 worker socket: %v", err)
+		t.Skipf("需要可 bind unix socket 的主機環境；目前環境 %v", err)
 	}
 	t.Cleanup(func() { _ = listener.Close() })
 
@@ -318,11 +321,131 @@ func (e *testWorkerEnv) makeWorkspace(t *testing.T, version string) string {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatalf("建立 frozen workspace: %v", err)
 	}
-	manifest := []byte(`{"version":"` + version + `"}`)
+	writeTestManifest(t, dir, version, map[string]string{"task.txt": "ok"})
+	return dir
+}
+
+func writeTestManifest(t *testing.T, dir, version string, files map[string]string) {
+	t.Helper()
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	entries := make([]protocol.FileHash, 0, len(files))
+	for _, name := range names {
+		content := files[name]
+		sum := sha256.Sum256([]byte(content))
+		entries = append(entries, protocol.FileHash{
+			Name:   name,
+			SHA256: hex.EncodeToString(sum[:]),
+			Size:   int64(len(content)),
+		})
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatalf("建立 frozen 檔案目錄: %v", err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o400); err != nil {
+			t.Fatalf("寫入 frozen 檔案: %v", err)
+		}
+	}
+	manifest, err := json.Marshal(struct {
+		Version string              `json:"version"`
+		Files   []protocol.FileHash `json:"files"`
+	}{Version: version, Files: entries})
+	if err != nil {
+		t.Fatalf("序列化 frozen manifest: %v", err)
+	}
 	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), manifest, 0o600); err != nil {
 		t.Fatalf("寫入 frozen manifest: %v", err)
 	}
-	return dir
+}
+
+func TestResolveFrozenWorkspaceVerifiesEveryFile(t *testing.T) {
+	version := "ver_full"
+	cases := []struct {
+		name    string
+		mutate  func(t *testing.T, dir string)
+		wantErr string
+	}{
+		{name: "完整清單", mutate: func(*testing.T, string) {}},
+		{name: "檔案 hash 不符", mutate: func(t *testing.T, dir string) {
+			writeTestFileReplace(t, filepath.Join(dir, "a.txt"), "ALPHA")
+		}, wantErr: "hash 不符"},
+		{name: "檔案大小不符", mutate: func(t *testing.T, dir string) {
+			writeTestFileReplace(t, filepath.Join(dir, "nested/b.md"), "beta!")
+		}, wantErr: "大小不符"},
+		{name: "缺少檔案", mutate: func(t *testing.T, dir string) {
+			if err := os.Remove(filepath.Join(dir, "nested/b.md")); err != nil {
+				t.Fatal(err)
+			}
+		}, wantErr: "缺少檔案"},
+		{name: "多出檔案", mutate: func(t *testing.T, dir string) {
+			writeTestFileReplace(t, filepath.Join(dir, "extra.txt"), "surprise")
+		}, wantErr: "多餘檔案"},
+		{name: "檔案換成 symlink", mutate: func(t *testing.T, dir string) {
+			target := filepath.Join(filepath.Dir(dir), "outside")
+			writeTestFileReplace(t, target, "alpha")
+			if err := os.Remove(filepath.Join(dir, "a.txt")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, filepath.Join(dir, "a.txt")); err != nil {
+				t.Fatal(err)
+			}
+		}, wantErr: "symlink"},
+		{name: "manifest 執行期間變動", mutate: func(t *testing.T, dir string) {
+			if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(`{"version":"`+version+`"}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, wantErr: "缺少檔案清單"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join(root, version)
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			writeTestManifest(t, dir, version, map[string]string{
+				"a.txt":       "alpha",
+				"nested/b.md": "beta",
+			})
+			expected, _, err := resolveFrozenWorkspace(root, "", version)
+			if err != nil {
+				t.Fatalf("解析完整工作區: %v", err)
+			}
+			tc.mutate(t, dir)
+			_, manifest, err := resolveFrozenWorkspace(root, "", version)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("完整工作區應通過: %v", err)
+				}
+				if err := verifyWorkspaceManifest(expected, manifest); err != nil {
+					t.Fatalf("完整工作區驗證失敗: %v", err)
+				}
+				return
+			}
+			if err != nil && !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("錯誤應包含 %q: %v", tc.wantErr, err)
+			}
+			if err == nil {
+				if err := verifyWorkspaceManifest(expected, manifest); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("執行期間驗證應包含 %q, got %v", tc.wantErr, err)
+				}
+			}
+		})
+	}
+}
+
+func writeTestFileReplace(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.Chmod(path, 0o600); err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o400); err != nil {
+		t.Fatal(err)
+	}
 }
 
 type testWorkerServer struct {

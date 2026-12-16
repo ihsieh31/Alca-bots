@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -127,6 +129,60 @@ func bootstrap(t *testing.T, directory *identity.Directory) protocol.User {
 
 func principal(user protocol.User) protocol.Principal {
 	return protocol.Principal{UserID: user.ID, Role: user.Role, Capabilities: []string{"admin.manage", "admin.roles"}}
+}
+
+func TestDirectoryPrincipalCapabilityMatrix(t *testing.T) {
+	directory, _, _, _ := newHarness(t)
+	ctx := context.Background()
+	owner := bootstrap(t, directory)
+	member, err := directory.CreateUser(ctx, principal(owner), protocol.UserSpec{
+		ClientID: "principal-member", Name: "member", DisplayName: "成員", Role: "member",
+	})
+	if err != nil {
+		t.Fatalf("建立成員: %v", err)
+	}
+	admin, err := directory.CreateUser(ctx, principal(owner), protocol.UserSpec{
+		ClientID: "principal-admin", Name: "admin", DisplayName: "管理員", Role: "member",
+	})
+	if err != nil {
+		t.Fatalf("建立管理員: %v", err)
+	}
+	if err := directory.SetRole(ctx, principal(owner), admin.ID, "admin"); err != nil {
+		t.Fatalf("任命管理員: %v", err)
+	}
+
+	common := []string{
+		"room.read", "room.post", "bot.manage", "task.delegate", "team.ask",
+		"files.request", "approval.decide", "grant.decide", "visibility.set",
+		"credential.manage", "sandbox.use", "browser.use",
+	}
+	cases := []struct {
+		name string
+		user protocol.User
+		want []string
+	}{
+		{name: "owner", user: owner, want: append(append([]string{}, common...), "admin.read", "admin.manage", "admin.roles")},
+		{name: "admin", user: admin, want: append(append([]string{}, common...), "admin.read", "admin.manage")},
+		{name: "member", user: member, want: append([]string{}, common...)},
+	}
+	for _, tc := range cases {
+		got, err := directory.Principal(ctx, tc.user.ID)
+		if err != nil {
+			t.Fatalf("%s 查詢 principal: %v", tc.name, err)
+		}
+		assertDirectoryCapabilitySet(t, tc.name, got, tc.want)
+	}
+}
+
+func assertDirectoryCapabilitySet(t *testing.T, name string, p protocol.Principal, want []string) {
+	t.Helper()
+	got := append([]string{}, p.Capabilities...)
+	sort.Strings(got)
+	sortedWant := append([]string{}, want...)
+	sort.Strings(sortedWant)
+	if strings.Join(got, ",") != strings.Join(sortedWant, ",") {
+		t.Fatalf("%s 能力不符:\n got=%v\nwant=%v", name, got, sortedWant)
+	}
 }
 
 func TestOwnerCreatedOnce(t *testing.T) {

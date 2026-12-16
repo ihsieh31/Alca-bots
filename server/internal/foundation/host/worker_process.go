@@ -18,6 +18,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/ihsieh31/alca-bots/server/pkg/protocol"
 )
@@ -314,9 +315,11 @@ func buildClaudeInput(bundle protocol.Bundle) ([]byte, error) {
 }
 
 type workspaceManifest struct {
-	path   string
-	exists bool
-	sha256 string
+	path    string
+	exists  bool
+	sha256  string
+	files   map[string]protocol.FileHash
+	version string
 }
 
 func resolveFrozenWorkspace(workspaceRoot, home, version string) (string, workspaceManifest, error) {
@@ -403,9 +406,9 @@ func findFrozenWorkspaceInRoot(root *os.Root, rootPath string, candidates []stri
 			if len(data) > maxFrameSize {
 				return "", workspaceManifest{}, false, fmt.Errorf("host: frozen manifest 超過大小上限")
 			}
-			sum := sha256.Sum256(data)
-			manifest.exists = true
-			manifest.sha256 = hex.EncodeToString(sum[:])
+			if err := loadWorkspaceManifest(&manifest, data); err != nil {
+				return "", workspaceManifest{}, false, err
+			}
 		case errors.Is(err, os.ErrNotExist):
 			continue
 		default:
@@ -435,7 +438,144 @@ func verifyWorkspaceManifest(workspaceDir string, manifest workspaceManifest) er
 	if hex.EncodeToString(sum[:]) != manifest.sha256 {
 		return fmt.Errorf("host: frozen manifest 在執行期間變動")
 	}
+	var decoded struct {
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return fmt.Errorf("host: 解析 frozen manifest: %w", err)
+	}
+	if decoded.Version != manifest.version {
+		return fmt.Errorf("host: frozen manifest 版本在執行期間變動")
+	}
+	if err := verifyTreeFiles(workspaceDir, manifest.files); err != nil {
+		return err
+	}
 	return nil
+}
+
+func loadWorkspaceManifest(manifest *workspaceManifest, data []byte) error {
+	var decoded struct {
+		Version string              `json:"version"`
+		Files   []protocol.FileHash `json:"files"`
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return fmt.Errorf("host: 解析 frozen manifest: %w", err)
+	}
+	if len(decoded.Files) == 0 {
+		return fmt.Errorf("host: frozen manifest 缺少檔案清單")
+	}
+	files := make(map[string]protocol.FileHash, len(decoded.Files))
+	for _, entry := range decoded.Files {
+		name := filepath.FromSlash(entry.Name)
+		if name == "" || name == "." || filepath.IsAbs(name) {
+			return fmt.Errorf("host: frozen manifest 含無效路徑 %q", entry.Name)
+		}
+		if name == ".." || strings.HasPrefix(name, ".."+string(filepath.Separator)) {
+			return fmt.Errorf("host: frozen manifest 含跳出路徑 %q", entry.Name)
+		}
+		if _, exists := files[name]; exists {
+			return fmt.Errorf("host: frozen manifest 含重複路徑 %q", entry.Name)
+		}
+		if entry.Size < 0 || !validSHA256(entry.SHA256) {
+			return fmt.Errorf("host: frozen manifest 檔案 %q 的 hash 或大小無效", entry.Name)
+		}
+		files[name] = entry
+	}
+	sum := sha256.Sum256(data)
+	manifest.exists = true
+	manifest.sha256 = hex.EncodeToString(sum[:])
+	manifest.files = files
+	manifest.version = decoded.Version
+	return nil
+}
+
+func validSHA256(value string) bool {
+	if len(value) != 64 {
+		return false
+	}
+	for _, char := range value {
+		if !strings.ContainsRune("0123456789abcdef", unicode.ToLower(char)) {
+			return false
+		}
+	}
+	return true
+}
+
+func verifyTreeFiles(root string, want map[string]protocol.FileHash) error {
+	seen := make(map[string]struct{}, len(want))
+	err := filepath.WalkDir(root, func(name string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			return fmt.Errorf("host: frozen workspace 含 symlink: %s", name)
+		}
+		if entry.IsDir() {
+			if name != root {
+				rel, err := filepath.Rel(root, name)
+				if err != nil {
+					return err
+				}
+				if _, ok := want[rel]; ok {
+					return fmt.Errorf("host: frozen workspace 目錄與檔案清單衝突: %s", rel)
+				}
+			}
+			return nil
+		}
+		if !entry.Type().IsRegular() {
+			return fmt.Errorf("host: frozen workspace 含特殊檔案: %s", name)
+		}
+		rel, err := filepath.Rel(root, name)
+		if err != nil {
+			return err
+		}
+		if rel == "manifest.json" {
+			return nil
+		}
+		expected, ok := want[rel]
+		if !ok {
+			return fmt.Errorf("host: frozen workspace 含多餘檔案: %s", rel)
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return fmt.Errorf("host: 讀取 frozen 檔案 %q: %w", rel, err)
+		}
+		if info.Size() != expected.Size {
+			return fmt.Errorf("host: frozen 檔案 %q 大小不符", rel)
+		}
+		hash, _, err := hashRegularFile(name)
+		if err != nil {
+			return fmt.Errorf("host: 計算 frozen 檔案 %q: %w", rel, err)
+		}
+		if hash != expected.SHA256 {
+			return fmt.Errorf("host: frozen 檔案 %q hash 不符", rel)
+		}
+		seen[rel] = struct{}{}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for name := range want {
+		if _, ok := seen[name]; !ok {
+			return fmt.Errorf("host: frozen workspace 缺少檔案: %s", name)
+		}
+	}
+	return nil
+}
+
+func hashRegularFile(name string) (string, int64, error) {
+	file, err := os.Open(name)
+	if err != nil {
+		return "", 0, err
+	}
+	defer file.Close()
+	hasher := sha256.New()
+	size, err := io.Copy(hasher, file)
+	if err != nil {
+		return "", 0, err
+	}
+	return hex.EncodeToString(hasher.Sum(nil)), size, nil
 }
 
 func rootPathIsDir(root *os.Root, rel string) (bool, error) {
