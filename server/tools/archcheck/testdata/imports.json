@@ -1,0 +1,12 @@
+{
+  "packages": [
+    {"ImportPath": "github.com/ihsieh31/alca-bots/server/internal/domain/orchestrator", "Deps": ["github.com/ihsieh31/alca-bots/server/internal/domain/identity"]},
+    {"ImportPath": "github.com/ihsieh31/alca-bots/server/internal/domain/files", "Deps": ["github.com/ihsieh31/alca-bots/server/internal/domain/orchestrator"]},
+    {"ImportPath": "github.com/ihsieh31/alca-bots/server/internal/domain/engine", "Deps": ["github.com/ihsieh31/alca-bots/server/internal/domain/files"]},
+    {"ImportPath": "github.com/ihsieh31/alca-bots/server/internal/domain/orchestrator", "Deps": ["github.com/ihsieh31/alca-bots/server/internal/domain/engine"]},
+    {"ImportPath": "github.com/ihsieh31/alca-bots/server/internal/foundation/audit", "Deps": ["github.com/ihsieh31/alca-bots/server/internal/foundation/bus"]},
+    {"ImportPath": "github.com/ihsieh31/alca-bots/server/internal/foundation/store", "Deps": ["github.com/ihsieh31/alca-bots/server/internal/foundation/bus"]},
+    {"ImportPath": "github.com/ihsieh31/alca-bots/server/internal/domain/bots", "Deps": ["github.com/ihsieh31/alca-bots/server/internal/domain/messaging"]},
+    {"ImportPath": "github.com/ihsieh31/alca-bots/server/hosttests", "Deps": ["github.com/ihsieh31/alca-bots/server/internal/fakes/engine"]}
+  ]
+}
