@@ -55,7 +55,7 @@ type parsedSection struct {
 }
 
 // Check 以白名單驗證報告：每一行都必須符合允許的行樣式，否則失敗。
-// 回傳空 slice 表示通過。
+// 它會依標題選擇 M0 或 M1 schema，不把舊報告強制套用 M1 案例。
 func Check(content string) []string {
 	content = strings.ReplaceAll(content, "\r\n", "\n")
 	content = strings.ReplaceAll(content, "\r", "\n")
@@ -66,8 +66,12 @@ func Check(content string) []string {
 	}
 
 	lines := strings.Split(content, "\n")
-	if len(lines) == 0 || lines[0] != "# M0 主機驗證報告" {
-		add("第一行必須是「# M0 主機驗證報告」")
+	if len(lines) == 0 || lines[0] == M1Title {
+		return checkM1Problems(content)
+	}
+	if lines[0] != "# M0 主機驗證報告" {
+		add("第一行必須是「# M0 主機驗證報告」或「%s」", M1Title)
+		return problems
 	}
 
 	for i, line := range lines {

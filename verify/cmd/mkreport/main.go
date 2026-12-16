@@ -36,6 +36,7 @@ func run(args []string, stdout io.Writer) error {
 	fs.Var(&results, "results", "RESULT/MEASURE log 檔（可重複指定）")
 	envPath := fs.String("env", "", "環境資訊檔（key=value）")
 	outPath := fs.String("out", "", "輸出報告路徑（省略則寫到 stdout）")
+	stage := fs.String("stage", "M0", "報告階段：M0 或 M1（預設 M0）")
 	m05 := fs.String("m0-5", report.M05Pending, "M0-5 狀態：pending、pass 或 fail")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -43,10 +44,17 @@ func run(args []string, stdout io.Writer) error {
 	if *envPath == "" {
 		return fmt.Errorf("必須指定 -env")
 	}
-	switch *m05 {
-	case report.M05Pending, report.M05Pass, report.M05Fail:
+	switch *stage {
+	case "M0", "M1":
 	default:
-		return fmt.Errorf("無效的 -m0-5 值 %q（只允許 pending、pass、fail）", *m05)
+		return fmt.Errorf("無效的 -stage 值 %q（只允許 M0、M1）", *stage)
+	}
+	if *stage == "M0" {
+		switch *m05 {
+		case report.M05Pending, report.M05Pass, report.M05Fail:
+		default:
+			return fmt.Errorf("無效的 -m0-5 值 %q（只允許 pending、pass、fail）", *m05)
+		}
 	}
 
 	meta, err := readMeta(*envPath)
@@ -63,17 +71,28 @@ func run(args []string, stdout io.Writer) error {
 		entries = append(entries, report.ParseLog(string(data))...)
 	}
 
+	if *stage == "M1" {
+		content := report.RenderM1(report.BuildM1(meta, entries))
+		if err := report.CheckM1(content); err != nil {
+			return fmt.Errorf("產生的 M1 報告不符固定格式: %w", err)
+		}
+		return writeReport(*outPath, stdout, content)
+	}
 	content := report.Render(report.Build(meta, entries, *m05))
-	if *outPath == "" {
-		_, err = io.WriteString(stdout, content)
+	return writeReport(*outPath, stdout, content)
+}
+
+func writeReport(outPath string, stdout io.Writer, content string) error {
+	if outPath == "" {
+		_, err := io.WriteString(stdout, content)
 		return err
 	}
-	if dir := filepath.Dir(*outPath); dir != "." {
+	if dir := filepath.Dir(outPath); dir != "." {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err
 		}
 	}
-	return os.WriteFile(*outPath, []byte(content), 0o644)
+	return os.WriteFile(outPath, []byte(content), 0o644)
 }
 
 func readMeta(path string) (report.Meta, error) {
