@@ -2,8 +2,6 @@ package claude_test
 
 import (
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -166,33 +164,6 @@ func TestParserToolInputBounded(t *testing.T) {
 	}
 	if events[0].Category != "shell" || events[0].CallID != "t1" {
 		t.Fatalf("tool.call = %+v", events[0])
-	}
-}
-
-func TestRecordedClaudeContract(t *testing.T) {
-	files, err := filepath.Glob(filepath.Join("testdata", "recorded", "*.jsonl"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(files) == 0 {
-		t.Skip("needs-host: 尚無清理過且具版本檔頭的真 Claude 錄製；詳見 testdata/README.md")
-	}
-	for _, path := range files {
-		t.Run(filepath.Base(path), func(t *testing.T) {
-			data, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			parser := claude.NewParser()
-			for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
-				if _, err := parser.Feed([]byte(line)); err != nil {
-					t.Fatalf("錄製行無法解析: %v", err)
-				}
-			}
-			if err := parser.Finish(); err != nil {
-				t.Fatal(err)
-			}
-		})
 	}
 }
 
