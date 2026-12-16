@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -53,17 +54,34 @@ type compatibilityResult struct {
 	BaselineExists bool
 	ManualReview   bool
 	CoreChange     bool
+	Notices        []string
 }
 
 // CheckCompatibility 比對上一個階段標籤的唯讀基準與目前 Snapshot，檢查已發佈契約的破壞性改動。
 func CheckCompatibility(ctx context.Context, root, baseRef, labelsFile string) []Finding {
-	result := checkCompatibility(ctx, root, baseRef, labelsFile, "server/tools/archcheck/testdata/compatibility.json")
+	result := checkCompatibility(ctx, root, baseRef, labelsFile, "server/tools/archcheck/testdata/compatibility.json", gitShowAtRef)
+	for _, notice := range result.Notices {
+		fmt.Fprintln(os.Stdout, notice)
+	}
 	return result.Findings
 }
 
-func checkCompatibility(ctx context.Context, root, baseRef, labelsFile, snapshotPath string) compatibilityResult {
-	baseJSON, err := showAtRef(ctx, root, baseRef, "server/tools/archcheck/testdata/baseline.json")
+type gitShowFunc func(ctx context.Context, root, ref, path string) ([]byte, error)
+
+func checkCompatibility(ctx context.Context, root, baseRef, labelsFile, snapshotPath string, show gitShowFunc) compatibilityResult {
+	if baseRef == "" {
+		return compatibilityResult{Findings: []Finding{{Code: "BASELINE_MISSING", File: baseRef, Message: "上一個階段標籤不得為空"}}}
+	}
+	baseJSON, err := show(ctx, root, baseRef, "server/tools/archcheck/testdata/baseline.json")
 	if err != nil {
+		if errors.Is(err, errBaselineRefMissing) {
+			return compatibilityResult{Findings: []Finding{{Code: "BASELINE_MISSING", File: baseRef, Message: fmt.Sprintf("上一個階段標籤不存在（不退回 HEAD）: %v", err)}}}
+		}
+		if errors.Is(err, errBaselineFileMissing) {
+			return compatibilityResult{Notices: []string{
+				fmt.Sprintf("INFO COMPAT: %s 尚無已發佈的產品契約可比對，略過相容性 snapshot", baseRef),
+			}}
+		}
 		return compatibilityResult{Findings: []Finding{{Code: "BASELINE_MISSING", File: baseRef, Message: fmt.Sprintf("讀取基線失敗（不退回 HEAD）: %v", err)}}}
 	}
 	return compareWithBaseline(root, labelsFile, snapshotPath, baseJSON)
@@ -108,9 +126,22 @@ func decodeArtifacts(data []byte) (compatibilityArtifacts, error) {
 	return artifacts, err
 }
 
-func showAtRef(ctx context.Context, root, ref, path string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "git", "-C", root, "show", ref+":"+filepath.ToSlash(path))
-	return cmd.Output()
+var (
+	errBaselineRefMissing  = errors.New("找不到上一個階段標籤")
+	errBaselineFileMissing = errors.New("標籤中沒有產品契線基線")
+)
+
+func gitShowAtRef(ctx context.Context, root, ref, path string) ([]byte, error) {
+	showCmd := exec.CommandContext(ctx, "git", "-C", root, "show", ref+":"+filepath.ToSlash(path))
+	output, err := showCmd.Output()
+	if err == nil {
+		return output, nil
+	}
+	verifyCmd := exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "--verify", "--quiet", "refs/tags/"+ref+"^{commit}")
+	if verifyErr := verifyCmd.Run(); verifyErr != nil {
+		return nil, fmt.Errorf("%w %q: %v", errBaselineRefMissing, ref, err)
+	}
+	return nil, fmt.Errorf("%w %s:%s: %v", errBaselineFileMissing, ref, filepath.ToSlash(path), err)
 }
 
 func loadPRMetadata(labelsFile string) (prMetadata, []Finding) {

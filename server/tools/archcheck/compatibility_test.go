@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,7 +11,7 @@ import (
 )
 
 func TestPublishedMigrationChangedFails(t *testing.T) {
-	root := compatRepo(t)
+	root := compatRepo(t, true)
 	result := compareWithTestBaseline(t, root, "", "testdata/compatibility-breaking.json")
 	if !hasCode(result.Findings, "SCHEMA_BREAKING") {
 		t.Fatalf("新增 published 欄位應擋下，得到 %+v", result.Findings)
@@ -22,7 +22,7 @@ func TestPublishedMigrationChangedFails(t *testing.T) {
 }
 
 func TestBreakingContractRequiresAllArtifacts(t *testing.T) {
-	root := compatRepo(t)
+	root := compatRepo(t, true)
 	result := compareWithTestBaseline(t, root, "", "testdata/compatibility-breaking.json")
 	for _, code := range []string{"CONTRACT_BREAKING", "BREAKING_LABEL", "BREAKING_PR_BODY"} {
 		if !hasCode(result.Findings, code) {
@@ -32,13 +32,12 @@ func TestBreakingContractRequiresAllArtifacts(t *testing.T) {
 }
 
 func TestBreakingContractArtifactsPassWithMetadata(t *testing.T) {
-	root := compatRepo(t)
-	labels := filepath.Join("testdata", "labels.json")
+	root := compatRepo(t, true)
+	labels := testDataPath(t, "labels.json")
 	body := filepath.Join(root, "pr-body.txt")
 	if err := os.WriteFile(body, []byte("migration: 新增 tenant_id 並 Backfill\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.Remove(body) })
 	result := compareWithTestBaseline(t, root, labels, "testdata/compatibility-breaking.json")
 	if hasCode(result.Findings, "BREAKING_LABEL") || hasCode(result.Findings, "BREAKING_PR_BODY") {
 		t.Fatalf("具備完整 metadata 不應再報缺少標籤或說明，得到 %+v", result.Findings)
@@ -66,14 +65,14 @@ func TestNewConstructorAllowed(t *testing.T) {
 }
 
 func TestCoreChangeNeedsDecisionAndReview(t *testing.T) {
-	root := compatRepo(t)
+	root := compatRepo(t, true)
 	result := compareWithTestBaseline(t, root, "", "testdata/core-change.json")
 	for _, code := range []string{"CORE_DECISION", "CORE_CODEOWNER", "CORE_REVIEW"} {
 		if !hasCode(result.Findings, code) {
 			t.Errorf("核心機制差異缺少 %s，得到 %+v", code, result.Findings)
 		}
 	}
-	labels := filepath.Join("testdata", "labels.json")
+	labels := testDataPath(t, "labels.json")
 	result = compareWithTestBaseline(t, root, labels, "testdata/core-change.json")
 	if hasCode(result.Findings, "CORE_REVIEW") {
 		t.Fatalf("使用者核准後不應再報缺少審查，得到 %+v", result.Findings)
@@ -81,41 +80,104 @@ func TestCoreChangeNeedsDecisionAndReview(t *testing.T) {
 }
 
 func TestMissingBaselineDoesNotPass(t *testing.T) {
-	root := compatRepo(t)
-	if result := checkCompatibility(context.Background(), root, "stage/does-not-exist", "", "testdata/compatibility.json"); !hasCode(result.Findings, "BASELINE_MISSING") {
+	root := compatRepo(t, true)
+	show := isolatedGitShow(t, root)
+	result := checkCompatibility(context.Background(), root, "stage/does-not-exist", "", "testdata/compatibility.json", show)
+	if !hasCode(result.Findings, "BASELINE_MISSING") {
 		t.Fatalf("標籤不存在必須回 baseline_missing，不能退回 HEAD，得到 %+v", result.Findings)
 	}
-	if result := checkCompatibility(context.Background(), root, "", "", "testdata/compatibility.json"); !hasCode(result.Findings, "BASELINE_MISSING") {
+	result = checkCompatibility(context.Background(), root, "", "", "testdata/compatibility.json", show)
+	if !hasCode(result.Findings, "BASELINE_MISSING") {
 		t.Fatalf("空標籤不得靜默通過，得到 %+v", result.Findings)
 	}
 }
 
 func TestM0EmptyProductBaseline(t *testing.T) {
-	root := compatRepo(t)
-	raw, err := os.ReadFile(filepath.Join(root, "server/tools/archcheck/testdata/baseline.json"))
-	if err != nil {
-		t.Fatal(err)
+	root := compatRepo(t, false)
+	show := isolatedGitShow(t, root)
+	result := checkCompatibility(context.Background(), root, "stage/M0", "", "testdata/compatibility.json", show)
+	if len(result.Findings) != 0 {
+		t.Fatalf("M0 無產品契約時應通過，得到 %+v", result.Findings)
 	}
-	var baseline compatibilityArtifacts
-	if err := jsonUnmarshal(raw, &baseline); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(raw), "DROP TABLE") {
-		t.Fatal("M0 基線不得含產品破壞性遷移")
-	}
-	result := compareWithTestBaseline(t, root, "", "testdata/compatibility.json")
-	if hasCode(result.Findings, "SCHEMA_BREAKING") || hasCode(result.Findings, "BASELINE_MISSING") {
-		t.Fatalf("M0 空產品基線不應誤報破壞，得到 %+v", result.Findings)
+	if len(result.Notices) != 1 || !strings.Contains(result.Notices[0], "尚無已發佈的產品契約") {
+		t.Fatalf("M0 無產品契約時應輸出說明，得到 %+v", result.Notices)
 	}
 }
 
-func compatRepo(t *testing.T) string {
+func TestM1BaselineStillChecksCompatibility(t *testing.T) {
+	root := compatRepo(t, true)
+	show := isolatedGitShow(t, root)
+	result := checkCompatibility(context.Background(), root, "stage/M1", "", testDataPath(t, "compatibility-breaking.json"), show)
+	if !hasCode(result.Findings, "SCHEMA_BREAKING") || !hasCode(result.Findings, "CONTRACT_BREAKING") {
+		t.Fatalf("M1 有產品契約時仍須比對，得到 %+v", result.Findings)
+	}
+}
+
+func compatRepo(t *testing.T, withProductContracts bool) string {
 	t.Helper()
-	output, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
+	root := t.TempDir()
+	runGit(t, root, "init", "-q")
+	runGit(t, root, "config", "user.name", "archcheck test")
+	runGit(t, root, "config", "user.email", "archcheck@example.invalid")
+	if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("# archcheck fixture\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if withProductContracts {
+		baseline := testDataPath(t, "baseline.json")
+		target := filepath.Join(root, "server/tools/archcheck/testdata/baseline.json")
+		writeTestFile(t, target, baseline)
+		runGit(t, root, "add", "README.md", "server/tools/archcheck/testdata/baseline.json")
+	} else {
+		runGit(t, root, "add", "README.md")
+	}
+	runGit(t, root, "commit", "-qm", "fixture")
+	tag := "stage/M0"
+	if withProductContracts {
+		tag = "stage/M1"
+	}
+	runGit(t, root, "tag", tag)
+	return root
+}
+
+func isolatedGitShow(t *testing.T, root string) gitShowFunc {
+	t.Helper()
+	return func(ctx context.Context, gitRoot, ref, path string) ([]byte, error) {
+		if gitRoot != root {
+			return nil, fmt.Errorf("非預期的 git root %q", gitRoot)
+		}
+		return gitShowAtRef(ctx, gitRoot, ref, path)
+	}
+}
+
+func testDataPath(t *testing.T, name string) string {
+	t.Helper()
+	path, err := filepath.Abs(filepath.Join("testdata", name))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return strings.TrimSpace(string(output))
+	return path
+}
+
+func writeTestFile(t *testing.T, target, source string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func runGit(t *testing.T, root string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, output)
+	}
 }
 
 func hasCode(findings []Finding, code string) bool {
@@ -127,13 +189,9 @@ func hasCode(findings []Finding, code string) bool {
 	return false
 }
 
-func jsonUnmarshal(data []byte, target any) error {
-	return json.Unmarshal(data, target)
-}
-
 func compareWithTestBaseline(t *testing.T, root, labelsFile, snapshot string) compatibilityResult {
 	t.Helper()
-	base, err := os.ReadFile(filepath.Join("testdata", "baseline.json"))
+	base, err := os.ReadFile(testDataPath(t, "baseline.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
