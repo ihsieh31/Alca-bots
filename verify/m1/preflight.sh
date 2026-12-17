@@ -7,7 +7,10 @@ verify_dir="$(cd "$script_dir/.." && pwd -P)"
 repo_root="$(cd "$verify_dir/.." && pwd -P)"
 cd "$repo_root"
 
+# Case INFO remains manual. Any prerequisite warning must block readiness.
+blocked=0
 info() {
+  case "$1" in CONFIG|PHONE) blocked=1 ;; esac
   printf 'RESULT\t%s\tINFO\t%s\n' "$1" "$2"
 }
 
@@ -24,7 +27,6 @@ emit() {
 
 emit "INFO	M1 前置檢查開始；本腳本只讀取檔案與狀態，不修改系統。"
 
-missing_config=0
 for pair in \
   "control:ALCA_HOST_CONTROL" \
   "helper:ALCA_HOST_HELPER" \
@@ -37,7 +39,6 @@ for pair in \
   value="${!key:-}"
   if [ -z "$value" ]; then
     info CONFIG "缺 ${key}；由管理者填入已部署的路徑或 origin，補好後重跑 check.sh。"
-    missing_config=1
   fi
   declare "cfg_${label}=$value"
 done
@@ -67,12 +68,13 @@ fi
 
 service_uid="${ALCA_HOST_SERVICE_UID:-}"
 case "$service_uid" in
-  ''|*[!0-9]*|0) ;;
+  '') ;;
+  *[!0-9]*|0*) info CONFIG "ALCA_HOST_SERVICE_UID 須為非零十進位 UID，不含前導零。" ;;
   *)
     service_info="$(dscl . -read /Users/_alca UniqueID 2>/dev/null || true)"
     actual_uid="$(printf '%s\n' "$service_info" | awk '{print $2}' | head -n 1)"
-    if [ -n "$actual_uid" ] && [ "$actual_uid" != "$service_uid" ]; then
-      info CONFIG "ALCA_HOST_SERVICE_UID 與 _alca 的 uid 不符；用 dscl . -read /Users/_alca UniqueID 查得的值重設。"
+    if [ "$actual_uid" != "$service_uid" ]; then
+      info CONFIG "ALCA_HOST_SERVICE_UID 無法核對或與 _alca 的 uid 不符；用 dscl . -read /Users/_alca UniqueID 查得的值重設。"
     fi
     ;;
 esac
@@ -94,7 +96,9 @@ for pair in "control:ALCA_HOST_CONTROL" "helper:ALCA_HOST_HELPER"; do
   fi
 done
 
-if [ -n "$cfg_sessions" ] && [ -f "$cfg_sessions" ]; then
+if [ ! -f "$cfg_sessions" ] || [ -L "$cfg_sessions" ]; then
+  info PHONE "缺少一般工作階段檔或路徑為符號連結。"
+else
   session_mode="$(stat -f '%Lp' "$cfg_sessions" 2>/dev/null || echo unknown)"
   case "$session_mode" in
     600) ;;
@@ -117,11 +121,9 @@ required_evidence=(
   "r1-snapshots.json" "r2-versions.json" "r4-dedupe.json" "r5-final.json" "r6-winner.json"
   "r8-limits.json" "u1-baseline.md" "u2-mobile.md" "u3-compare.md" "u4-handoff.md" "u5-followup.md"
 )
-missing_evidence=0
 for name in "${required_evidence[@]}"; do
-  if [ ! -s "$bundle/$name" ]; then
+  if [ -z "$bundle" ] || [ ! -f "$bundle/$name" ] || [ -L "$bundle/$name" ] || [ ! -s "$bundle/$name" ]; then
     info PHONE "缺人工證據 ${name}；依 verify/m1/manual.md 由授權人員在真機完成後放到證據目錄。"
-    missing_evidence=1
   fi
 done
 
@@ -136,8 +138,8 @@ for case_id in "${M1_CASES[@]}"; do
   esac
 done
 
-if [ "$missing_config" -eq 0 ] && [ "$missing_evidence" -eq 0 ]; then
-  emit "INFO	硬體、部署與人工證據皆已具備；可執行 bash verify/m1/check.sh。"
+if [ "$blocked" -eq 0 ]; then
+  emit "INFO	前置檢查未發現缺項；未驗證證據內容，人工案例仍須本人確認，不代表 M1 通過。"
 else
   emit "INFO	前置未齊；可執行 hosttests 取得 needs-host 報告，但不得標為 M1 通過。"
 fi

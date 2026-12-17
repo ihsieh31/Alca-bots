@@ -57,6 +57,11 @@ func (s *identityDirectoryStub) ListUsers(_ context.Context, _ protocol.Principa
 	return s.users, nil
 }
 
+func (s *identityDirectoryStub) ActiveUsers(_ context.Context) ([]protocol.User, error) {
+	s.calls = append(s.calls, "ActiveUsers")
+	return s.users, nil
+}
+
 func (s *identityDirectoryStub) GetUser(_ context.Context, _ string) (protocol.User, error) {
 	s.calls = append(s.calls, "GetUser")
 	return s.user, nil
@@ -236,6 +241,40 @@ func TestMemberAdminRouteForbidden(t *testing.T) {
 	}
 	if len(env.directory.calls) != 0 || len(env.policies.calls) != 0 {
 		t.Fatalf("member 不得呼叫管理用例：directory=%v policies=%v", env.directory.calls, env.policies.calls)
+	}
+}
+
+func TestTeamDirectoryOnlyExposesActiveMembers(t *testing.T) {
+	auth := newFakeAuth()
+	auth.set("member", identityPrincipal("usr_member", "dev_member", "member"))
+	auth.set("disabled", identityPrincipal("usr_disabled", "dev_disabled", "member"))
+	env := newIdentityEnv(t, auth)
+	env.directory.users = []protocol.User{
+		{ID: "usr_member", DisplayName: "成員", State: "active"},
+		{ID: "usr_peer", DisplayName: "同事", State: "active", Role: "admin", UnixUID: 501},
+		{ID: "usr_disabled", DisplayName: "停用者", State: "disabled"},
+		{ID: "usr_pending", DisplayName: "未開通", State: "provisioning"},
+	}
+	for _, credential := range []string{"", "disabled"} {
+		rec := identityRequest(t, env, http.MethodGet, "/api/v1/team", credential, "")
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("未有效開通的用戶應收到 401，得到 %d", rec.Code)
+		}
+	}
+	rec := identityRequest(t, env, http.MethodGet, "/api/v1/team", "member", "")
+	if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("成員清單: %d %s", rec.Code, rec.Body.String())
+	}
+	var result struct {
+		Items []map[string]any `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || len(result.Items) != 2 {
+		t.Fatalf("成員清單: %s (%v)", rec.Body.String(), err)
+	}
+	for i, want := range []string{"usr_member", "usr_peer"} {
+		if item := result.Items[i]; len(item) != 2 || item["id"] != want || item["display_name"] == nil {
+			t.Fatalf("回傳不符預期的成員資料：%v", item)
+		}
 	}
 }
 

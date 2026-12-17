@@ -7,7 +7,10 @@
 import { defineConfig } from '@playwright/test';
 
 const baseURL = 'http://127.0.0.1:4173';
-const launchOptions = process.env.ALCA_PW_SINGLE_PROCESS === '1' ? { args: ['--single-process'] } : {};
+const launchOptions = {
+  ...(process.env.ALCA_PW_SINGLE_PROCESS === '1' ? { args: ['--single-process'] } : {}),
+  ...(process.env.ALCA_PW_CHROMIUM ? { executablePath: process.env.ALCA_PW_CHROMIUM } : {}),
+};
 
 export default defineConfig({
   testDir: 'tests',

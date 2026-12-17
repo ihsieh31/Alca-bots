@@ -24,9 +24,12 @@ import { ApiError, apiPath, describeError, handleUnauthorized, postJSON, request
 import {
   addPendingMessage,
   devices,
+  me,
   pendingMessages,
   removePendingMessage,
   session,
+  sessionEpoch,
+  setRoomMessages,
   terminalRunStates,
   updatePendingMessage,
   upsertRun,
@@ -72,19 +75,40 @@ async function deliver(roomId: string, clientId: string): Promise<boolean> {
   const entry = pendingBodies.get(clientId);
   if (!entry) return false;
   updatePendingMessage(roomId, clientId, { state: 'sending', errorText: undefined });
+  const epoch = sessionEpoch();
+  let acknowledgement: MessageAck;
   try {
-    await postJSON<MessageAck>(`/rooms/${segment(roomId)}/messages`, entry.body);
+    acknowledgement = await postJSON<MessageAck>(`/rooms/${segment(roomId)}/messages`, entry.body);
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) return false;
     updatePendingMessage(roomId, clientId, { state: 'failed', errorText: describeError(error) });
     return false;
   }
+  if (epoch !== sessionEpoch()) return false;
+  // POST commits before returning ID/seq. Preserve that fact even if the next GET fails.
+  // A snapshot that already contains the message is authoritative: do not replace it.
+  const confirmed = pendingMessages.peek()[roomId]?.some((item) => item.clientId === clientId);
+  if (confirmed && acknowledgement?.id && acknowledgement.seq > 0) {
+    const userId = me.peek()?.user.id;
+    setRoomMessages(roomId, [{
+      id: acknowledgement.id,
+      room_id: roomId,
+      author_id: userId,
+      owner_user_id: userId,
+      author_kind: 'user',
+      client_id: clientId,
+      kind: 'text',
+      text: entry.body.text,
+      workspace_version: entry.body.workspace_version,
+      seq: acknowledgement.seq,
+      created_at: new Date().toISOString(),
+    }]);
+  }
   pendingBodies.delete(clientId);
   if (entry.body.workspace_version && pendingWorkspaceVersion.peek() === entry.body.workspace_version) {
     pendingWorkspaceVersion.value = null;
   }
-  await scheduleRefresh('messages');
-  removePendingMessage(roomId, clientId);
+  void scheduleRefresh('messages');
   return true;
 }
 

@@ -14,12 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ihsieh31/alca-bots/server/internal/domain/contextpack"
 	"github.com/ihsieh31/alca-bots/server/internal/domain/engine"
-	"github.com/ihsieh31/alca-bots/server/internal/domain/governance"
 	"github.com/ihsieh31/alca-bots/server/internal/domain/identity"
-	"github.com/ihsieh31/alca-bots/server/internal/domain/messaging"
-	"github.com/ihsieh31/alca-bots/server/internal/domain/orchestrator"
 	"github.com/ihsieh31/alca-bots/server/internal/foundation/audit"
 	"github.com/ihsieh31/alca-bots/server/internal/foundation/host"
 	"github.com/ihsieh31/alca-bots/server/pkg/protocol"
@@ -35,45 +31,11 @@ type e2eEnv struct {
 	room    protocol.Room
 }
 
-// recoveryMessages 只修正 orchestrator 與 messaging 各自 ErrNotFound 的銜接；
-// 其餘讀寫都轉給真 messaging.Service。這是消費端測試轉接器，不是引擎替身。
-type recoveryMessages struct {
-	service interface {
-		ListRooms(context.Context, protocol.Principal) ([]protocol.Room, error)
-		Since(context.Context, string, string, int64, int) ([]protocol.Message, error)
-		Responders(context.Context, string, string, string) ([]string, error)
-		GetRoom(context.Context, protocol.Principal, string) (protocol.Room, error)
-		PostFinal(context.Context, string, string, string, string, string) (protocol.Message, error)
-		FinalByRun(context.Context, string, string, string) (protocol.Message, error)
-	}
-}
+// Use the real directory copy for frozen content; account ACLs remain a host-only test.
+type e2eFS struct{ fakeFS }
 
-func (m recoveryMessages) ListRooms(ctx context.Context, p protocol.Principal) ([]protocol.Room, error) {
-	return m.service.ListRooms(ctx, p)
-}
-
-func (m recoveryMessages) Since(ctx context.Context, ownerID, roomID string, after int64, limit int) ([]protocol.Message, error) {
-	return m.service.Since(ctx, ownerID, roomID, after, limit)
-}
-
-func (m recoveryMessages) Responders(ctx context.Context, ownerID, roomID, botID string) ([]string, error) {
-	return m.service.Responders(ctx, ownerID, roomID, botID)
-}
-
-func (m recoveryMessages) GetRoom(ctx context.Context, p protocol.Principal, roomID string) (protocol.Room, error) {
-	return m.service.GetRoom(ctx, p, roomID)
-}
-
-func (m recoveryMessages) PostFinal(ctx context.Context, ownerID, roomID, runID, botID, text string) (protocol.Message, error) {
-	return m.service.PostFinal(ctx, ownerID, roomID, runID, botID, text)
-}
-
-func (m recoveryMessages) FinalByRun(ctx context.Context, ownerID, roomID, runID string) (protocol.Message, error) {
-	message, err := m.service.FinalByRun(ctx, ownerID, roomID, runID)
-	if err != nil && strings.Contains(err.Error(), "not_found") {
-		return protocol.Message{}, orchestrator.ErrNotFound
-	}
-	return message, err
+func (e2eFS) Clone(ctx context.Context, src, dst string) error {
+	return host.NewFS().Clone(ctx, src, dst)
 }
 
 func newE2EEnv(t *testing.T, ctx context.Context, name string, service *testEngine) *e2eEnv {
@@ -83,7 +45,9 @@ func newE2EEnv(t *testing.T, ctx context.Context, name string, service *testEngi
 		Engine: "claude-code", Model: "claude-sonnet-4",
 		CredentialID: "cred_own_claude_sub", Source: "own_claude_sub",
 	}
-	app, err := Assemble(ctx, cfg, testDeps(cfg, &recordingLogins{}, service))
+	deps := testDeps(cfg, &recordingLogins{}, service)
+	deps.FS = e2eFS{}
+	app, err := Assemble(ctx, cfg, deps)
 	if err != nil {
 		t.Fatalf("Assemble: %v", err)
 	}
@@ -336,34 +300,56 @@ func TestE2ER1RapidMessages(t *testing.T) {
 	}
 }
 
+func freezeE2EVersion(t *testing.T, ctx context.Context, env *e2eEnv, contents string) protocol.Workspace {
+	t.Helper()
+	home, err := host.MemberHome(env.cfg.DataDir, env.user.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "workspace", "note.md"), []byte(contents), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	workspace, err := env.app.library.FreezeWorkspace(ctx, protocol.Principal{UserID: env.user.ID}, "workspace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return workspace
+}
+
+func expectE2EVersion(t *testing.T, ctx context.Context, env *e2eEnv, spec engine.RunSpec, workspace protocol.Workspace, contents string) {
+	t.Helper()
+	if spec.Snapshot.WorkspaceVersion != workspace.Version {
+		t.Fatalf("快照版本=%s，期望 %s", spec.Snapshot.WorkspaceVersion, workspace.Version)
+	}
+	pinned, err := env.app.library.Workspace(ctx, env.user.ID, spec.Snapshot.WorkspaceVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(pinned.Root, "note.md"))
+	if err != nil || string(got) != contents {
+		t.Fatalf("工作區內容=%q，期望 %q：%v", got, contents, err)
+	}
+}
+
 func TestE2ER2WorkspaceVersion(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	service := &testEngine{
-		events: []protocol.AttemptEvent{{Seq: 1, Event: protocol.EngineEvent{Type: "text.done", Text: testFinalAnswer}}},
-	}
+	service := &testEngine{}
 	env := newE2EEnv(t, ctx, "r2", service)
 	env.room = env.createRoom(t, ctx, "room_r2", "R2")
-	env.postMessage(t, ctx, "msg_r2", "使用舊版本", "")
-	version := env.room.WorkspaceVersion
-	if version == "" {
-		t.Fatal("排隊前的房間缺少工作區版本")
-	}
-	waitRunStateDB(t, ctx, env, protocol.RunCompleted)
-	var snapshotJSON string
-	if err := env.app.db.Read(ctx).QueryRowContext(ctx,
-		`SELECT json FROM orchestrator_input_snapshots WHERE owner_user_id = ? ORDER BY created_at DESC LIMIT 1`, env.user.ID,
-	).Scan(&snapshotJSON); err != nil {
-		t.Fatalf("查詢快照版本: %v", err)
-	}
-	var snapshot protocol.Snapshot
-	if err := json.Unmarshal([]byte(snapshotJSON), &snapshot); err != nil {
-		t.Fatalf("解析快照: %v", err)
-	}
-	snapshotVersion := snapshot.WorkspaceVersion
-	if snapshotVersion != version {
-		t.Fatalf("快照版本=%s，期望排隊版本 %s", snapshotVersion, version)
-	}
+	first := freezeE2EVersion(t, ctx, env, "version-one")
+	env.postMessage(t, ctx, "msg_r2_one", "使用舊版本", first.Version)
+	second := freezeE2EVersion(t, ctx, env, "version-two")
+	env.postMessage(t, ctx, "msg_r2_two", "使用新版本", second.Version)
+	waitFor(t, 10*time.Second, func() bool {
+		if err := env.app.scheduler.Scan(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return service.count() == 2
+	})
+	specs := service.specs()
+	expectE2EVersion(t, ctx, env, specs[0], first, "version-one")
+	expectE2EVersion(t, ctx, env, specs[1], second, "version-two")
 }
 
 func TestE2ER7ReconnectRevoke(t *testing.T) {
@@ -458,19 +444,9 @@ func TestE2ER3RestartResume(t *testing.T) {
 		doneGate: gate,
 	}
 	env := newE2EEnv(t, ctx, "r3", service)
-	messages := messaging.New(env.app.db, env.app.botFiles, env.app.library, env.app.events.For("messaging"))
-	recoveryLifecycle := orchestrator.NewLifecycle(
-		orchestrator.NewRepository(env.app.db), env.app.directory, env.app.botFiles,
-		recoveryMessages{service: messages}, &workspaceContextBuilder{
-			builder:    contextpack.New(env.app.botFiles, messages, &contextpackLibrary{Library: env.app.library}, governance.New(env.app.db, env.app.events.For("governance")), emptyToolCatalog{}, ""),
-			messages:   messages,
-			workspaces: &contextpackLibrary{Library: env.app.library},
-		},
-		service, governance.New(env.app.db, env.app.events.For("governance")), env.app.events.For("orchestrator"),
-	)
-	env.app.lifecycle = recoveryLifecycle
 	env.room = env.createRoom(t, ctx, "room_r3", "R3")
-	env.postMessage(t, ctx, "msg_r3", "R3 工作", "")
+	first := freezeE2EVersion(t, ctx, env, "original-input")
+	env.postMessage(t, ctx, "msg_r3", "R3 工作", first.Version)
 	waitFor(t, 10*time.Second, func() bool {
 		if err := env.app.scheduler.Scan(ctx); err != nil {
 			t.Fatalf("Scan: %v", err)
@@ -498,7 +474,10 @@ func TestE2ER3RestartResume(t *testing.T) {
 		t.Fatal("原 attempt 缺少私有指令檔")
 	}
 	waitFor(t, 10*time.Second, func() bool { return gateWaiters(gate) })
+	freezeE2EVersion(t, ctx, env, "new-input")
+	service.mu.Lock()
 	service.stopErr = errors.New("測試模擬舊程序尚未停止")
+	service.mu.Unlock()
 	if err := env.app.lifecycle.Recover(ctx); err == nil {
 		t.Fatal("舊程序未停止時恢復應失敗")
 	}
@@ -513,6 +492,7 @@ func TestE2ER3RestartResume(t *testing.T) {
 	if interrupted.CurrentAttemptID != attemptID {
 		t.Fatalf("中斷後 attempt 應保持原值，得到 %s", interrupted.CurrentAttemptID)
 	}
+	gate.open()
 	resumed, err := env.app.lifecycle.Resume(ctx, protocol.Principal{UserID: env.user.ID, Role: "owner"}, runID,
 		protocol.ResumeIntent{ClientID: "resume_r3", ExpectedAttemptID: attemptID, AllowFreshAttempt: true})
 	if err != nil {
@@ -521,7 +501,6 @@ func TestE2ER3RestartResume(t *testing.T) {
 	if resumed.CurrentAttemptID == interrupted.CurrentAttemptID {
 		t.Fatal("續跑應開新 attempt")
 	}
-	gate.open()
 	if resumed.InputSnapshotID == "" {
 		t.Fatal("續跑應沿用原快照")
 	}
@@ -544,6 +523,14 @@ func TestE2ER3RestartResume(t *testing.T) {
 	if string(snapshot.Bundle.InstructionFiles["CLAUDE.md"]) != string(original.Snapshot.Bundle.InstructionFiles["CLAUDE.md"]) {
 		t.Fatal("續 run 應沿用原私有指令內容")
 	}
+	if err := env.app.lifecycle.Execute(ctx, resumed); err != nil {
+		t.Fatalf("執行續跑：%v", err)
+	}
+	resumedSpecs := service.specs()
+	if len(resumedSpecs) != 2 {
+		t.Fatalf("續跑後應共兩次 attempt，得到 %d", len(resumedSpecs))
+	}
+	expectE2EVersion(t, ctx, env, resumedSpecs[1], first, "original-input")
 }
 
 func gateWaiters(gate *engineGate) bool {
@@ -583,8 +570,9 @@ func TestE2ER6CancelFinalRace(t *testing.T) {
 	defer cancel()
 	gate := &engineGate{}
 	service := &testEngine{
-		doneGate: gate,
-		events:   []protocol.AttemptEvent{{Seq: 1, Event: protocol.EngineEvent{Type: "text.delta", Text: "工作中"}}},
+		doneGate:        gate,
+		interruptOnStop: true,
+		events:          []protocol.AttemptEvent{{Seq: 1, Event: protocol.EngineEvent{Type: "text.delta", Text: "工作中"}}},
 	}
 	env := newE2EEnv(t, ctx, "r6", service)
 	env.room = env.createRoom(t, ctx, "room_r6", "R6")

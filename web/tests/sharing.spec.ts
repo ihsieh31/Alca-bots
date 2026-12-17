@@ -17,7 +17,9 @@ test('testHumanFileHandoff', async ({ page, browser }, testInfo) => {
   world.requests.push({
     id: 'ar1',
     requester_user_id: 'u-a',
+    requester_name: 'Alice',
     owner_user_id: 'u-b',
+    owner_name: 'Bob',
     description: '第四季財報 PDF',
     reason: '做 Q4 簡報',
     source_run_id: 'run-a',
@@ -114,7 +116,7 @@ test('testNewRequestInlineErrors', async ({ page }) => {
   await dialog.getByRole('textbox', { name: '說明' }).fill('季報');
   await expect(dialog).not.toContainText('請說明需要哪些檔案。');
 
-  await dialog.getByRole('textbox', { name: '對象' }).fill('u-a');
+  await dialog.getByRole('combobox', { name: '對象' }).selectOption('u-a');
   await dialog.getByRole('textbox', { name: '用途' }).fill('做簡報');
   const pathField = dialog.getByRole('textbox', { name: '路徑' });
   // 主機路徑或沒有區域前綴的路徑要擋在用戶端，就地提示正確格式。
@@ -130,4 +132,32 @@ test('testNewRequestInlineErrors', async ({ page }) => {
   expect(created).toHaveLength(1);
   expect((created[0].body as Record<string, unknown>).paths).toEqual(['workspace/reports/q4.pdf']);
   await expect(page.locator('article.request-card', { hasText: '季報' })).toBeVisible();
+});
+
+test('testMemberStartsFileRequestFromRunWithDirectory', async ({ page }) => {
+  const world = new MockWorld();
+  seedTeam(world);
+  world.addRoom('u-b', 'r-b', 'Bob 的對話');
+  world.addRun('r-b', { id: 'run-b', state: 'running', current_attempt_id: 'at1' });
+  await mount(page, world, 'u-b');
+  await page.goto('/rooms/r-b');
+  await waitLive(page);
+
+  await page.getByRole('button', { name: '從這個工作請求檔案' }).click();
+  const dialog = page.getByRole('dialog', { name: '新增請求' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('textbox', { name: '來源工作' })).toHaveValue('run-b');
+  const owner = dialog.getByRole('combobox', { name: '對象' });
+  await expect(owner).toBeEnabled();
+  await expect(owner.getByRole('option', { name: 'Bob' })).toHaveCount(0);
+  await owner.selectOption({ label: 'Alice' });
+  await dialog.getByRole('textbox', { name: '說明' }).fill('報表');
+  await dialog.getByRole('textbox', { name: '用途' }).fill('做簡報');
+  await dialog.getByRole('textbox', { name: '路徑' }).fill('workspace/report.txt');
+  await dialog.getByRole('button', { name: '送出請求' }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(world.requestsTo('GET', '/admin/users').filter((req) => req.user === 'u-b')).toHaveLength(0);
+  expect(world.requestsTo('POST', '/access-requests').at(-1)?.body).toMatchObject({
+    owner_user_id: 'u-a', source_run_id: 'run-b',
+  });
 });

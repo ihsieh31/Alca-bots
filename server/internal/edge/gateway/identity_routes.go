@@ -16,6 +16,7 @@ type IdentityDirectory interface {
 	SetRole(context.Context, protocol.Principal, string, string) error
 	DisableUser(context.Context, protocol.Principal, string) error
 	ListUsers(context.Context, protocol.Principal) ([]protocol.User, error)
+	ActiveUsers(context.Context) ([]protocol.User, error)
 	GetUser(context.Context, string) (protocol.User, error)
 }
 
@@ -59,6 +60,9 @@ func RegisterIdentity(g *Gateway, d IdentityDirectory, s IdentitySessions, c Ide
 	}{
 		{http.MethodGet, "/api/v1/me", "", func(w http.ResponseWriter, r *http.Request, principal protocol.Principal) {
 			handleMe(w, r, d, p, principal)
+		}},
+		{http.MethodGet, "/api/v1/team", "", func(w http.ResponseWriter, r *http.Request, principal protocol.Principal) {
+			handleListTeam(w, r, d, principal)
 		}},
 		{http.MethodGet, "/api/v1/devices", "", func(w http.ResponseWriter, r *http.Request, principal protocol.Principal) {
 			handleListDevices(w, r, s, principal)
@@ -192,6 +196,31 @@ func handlePairCode(w http.ResponseWriter, r *http.Request, sessions IdentitySes
 		return
 	}
 	WriteJSON(w, http.StatusOK, invite)
+}
+
+func handleListTeam(w http.ResponseWriter, r *http.Request, directory IdentityDirectory, principal protocol.Principal) {
+	users, err := directory.ActiveUsers(r.Context())
+	if err != nil {
+		WriteError(w, err)
+		return
+	}
+	members := make([]protocol.TeamMember, 0, len(users))
+	active := false
+	for _, user := range users {
+		if user.State != "active" {
+			continue
+		}
+		if user.ID == principal.UserID {
+			active = true
+		}
+		members = append(members, protocol.TeamMember{ID: user.ID, DisplayName: user.DisplayName})
+	}
+	if !active {
+		WriteError(w, &protocol.Error{Code: "unauthorized", MessageKey: "errors.unauthorized"})
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	WriteJSON(w, http.StatusOK, protocol.Items[protocol.TeamMember]{Items: members})
 }
 
 func handleListUsers(w http.ResponseWriter, r *http.Request, directory IdentityDirectory, principal protocol.Principal) {

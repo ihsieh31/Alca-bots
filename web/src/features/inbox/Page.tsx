@@ -1,9 +1,9 @@
-import { useRef, useState } from 'preact/hooks';
-import type { AccessRequest, Items, Run } from '../../protocol/types';
-import { IconInbox, navigate, useLargeTitle, type PageComponent } from '../../app/router';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import type { AccessRequest, Items, Run, TeamMember } from '../../protocol/types';
+import { IconInbox, location, navigate, useLargeTitle, type PageComponent } from '../../app/router';
 import { request } from '../../sync/client';
 import { cancelRequest, createRequest, decideRequest, describeActionError, downloadDelivery, validateLogicalPath } from '../../sync/actions';
-import { findRun, isAdmin, me, requests, rooms, setRoomRuns, snapshotLoaded, users } from '../../sync/store';
+import { findRun, me, requests, snapshotLoaded } from '../../sync/store';
 import { Button } from '../../ui/Button';
 import { confirm, Sheet } from '../../ui/Confirm';
 import { haptic } from '../../ui/haptics';
@@ -24,25 +24,15 @@ function StateBadge({ state }: { state: string }) {
   return <span class={`badge badge-${info.tone}`}>{info.label}</span>;
 }
 
-function personName(userId: string | undefined): string {
+function personName(userId: string | undefined, projectedName: string): string {
   if (!userId) return '未知成員';
   if (userId === me.value?.user.id) return '我';
-  const user = users.value.find((item) => item.id === userId);
-  return user?.display_name || user?.name || `成員 ${userId}`;
+  return projectedName || `成員 ${userId}`;
 }
 
-// Client API 沒有 GET /runs/{id}；原 run 不在記憶體時，逐房查 /runs?room_id= 找出它所在的房間。
+// 按目前 session 讀取來源 run，不掃描其他房間，也不依賴這台裝置的快取。
 async function locateRunRoom(runId: string): Promise<string | undefined> {
-  const known = findRun(runId)?.room_id;
-  if (known) return known;
-  for (const room of rooms.peek()) {
-    if (!room.id) continue;
-    const page = await request<Items<Run>>(`/runs?room_id=${encodeURIComponent(room.id)}`);
-    const list = page.items ?? [];
-    setRoomRuns(room.id, list);
-    if (list.some((run) => run.id === runId)) return room.id;
-  }
-  return undefined;
+  return findRun(runId)?.room_id ?? (await request<Run>(`/runs/${encodeURIComponent(runId)}`)).room_id;
 }
 
 function formatDate(value: string): string {
@@ -89,9 +79,9 @@ function DecideCard({ item }: { item: AccessRequest }) {
   }
 
   return (
-    <article class="card request-card list-enter" aria-label={`來自${personName(item.requester_user_id)}的請求`}>
+    <article class="card request-card list-enter" aria-label={`來自${personName(item.requester_user_id, item.requester_name)}的請求`}>
       <header class="request-head">
-        <span class="request-from">{personName(item.requester_user_id)} 想要取得檔案</span>
+        <span class="request-from">{personName(item.requester_user_id, item.requester_name)} 想要取得檔案</span>
         <StateBadge state={item.state} />
       </header>
       <p class="request-desc">{item.description}</p>
@@ -166,9 +156,9 @@ function SentCard({ item }: { item: AccessRequest }) {
   }
 
   return (
-    <article class="card request-card list-enter" aria-label={`送給${personName(item.owner_user_id)}的請求`}>
+    <article class="card request-card list-enter" aria-label={`送給${personName(item.owner_user_id, item.owner_name)}的請求`}>
       <header class="request-head">
-        <span class="request-from">向 {personName(item.owner_user_id)} 請求</span>
+        <span class="request-from">向 {personName(item.owner_user_id, item.owner_name)} 請求</span>
         <StateBadge state={item.state} />
       </header>
       <p class="request-desc">{item.description}</p>
@@ -210,15 +200,25 @@ function SentCard({ item }: { item: AccessRequest }) {
   );
 }
 
-function NewRequestSheet({ onClose }: { onClose: () => void }) {
+function NewRequestSheet({ fromRun, onClose }: { fromRun: string; onClose: () => void }) {
   const myId = me.value?.user.id;
-  const candidates = users.value.filter((user) => user.id && user.id !== myId && user.state !== 'disabled');
-  const pickFromList = isAdmin.value && candidates.length > 0;
-  const [owner, setOwner] = useState(pickFromList ? candidates[0].id ?? '' : '');
+  const [candidates, setCandidates] = useState<TeamMember[] | null>(null);
+  const [loadingTeam, setLoadingTeam] = useState(true);
+  const [owner, setOwner] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    void request<Items<TeamMember>>('/team', { signal: controller.signal })
+      .then((result) => {
+        if (!controller.signal.aborted) setCandidates((result.items ?? []).filter((item) => item.id && item.id !== myId));
+      })
+      .catch(() => { /* 僅供舊主機或名單暫時不可用時，保留成員 ID 路徑。 */ })
+      .finally(() => { if (!controller.signal.aborted) setLoadingTeam(false); });
+    return () => controller.abort();
+  }, [myId]);
   const [description, setDescription] = useState('');
   const [reason, setReason] = useState('');
   const [paths, setPaths] = useState('');
-  const [sourceRun, setSourceRun] = useState('');
+  const [sourceRun, setSourceRun] = useState(fromRun);
   const [errors, setErrors] = useState<Record<string, string | null>>({});
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
@@ -269,16 +269,22 @@ function NewRequestSheet({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <Sheet title="新增請求" detail="對方核准後，你勾選的檔案會交付到你的「收到的檔案」。" onClose={onClose}>
+    <Sheet title="新增請求" detail="對方確認並選定後，檔案會交付到你的「收到的檔案」。" onClose={onClose}>
       <form class="sheet-form" onSubmit={onSubmit} noValidate>
         <label class="field">
           <span class="field-label">對象</span>
-          {pickFromList ? (
-            <select class="input" aria-label="對象" value={owner} onChange={(event) => setOwner(field('owner', (event.currentTarget as HTMLSelectElement).value))}>
-              {candidates.map((user) => (
-                <option key={user.id} value={user.id}>
-                  {user.display_name || user.name}
-                </option>
+          {loadingTeam || candidates !== null ? (
+            <select
+              class="input"
+              aria-label="對象"
+              aria-invalid={errors.owner ? 'true' : undefined}
+              value={owner}
+              disabled={loadingTeam || candidates?.length === 0}
+              onChange={(event) => setOwner(field('owner', event.currentTarget.value))}
+            >
+              <option value="">{loadingTeam ? '正在讀取成員…' : candidates?.length ? '選擇成員' : '目前沒有其他成員'}</option>
+              {(candidates ?? []).map((user) => (
+                <option key={user.id} value={user.id}>{user.display_name || user.id}</option>
               ))}
             </select>
           ) : (
@@ -353,7 +359,7 @@ function NewRequestSheet({ onClose }: { onClose: () => void }) {
           <Button variant="ghost" onPress={onClose}>
             取消
           </Button>
-          <Button type="submit" variant="primary" busy={busy} busyLabel="送出中" aria-label="送出請求">
+          <Button type="submit" variant="primary" busy={busy} disabled={loadingTeam || candidates?.length === 0} busyLabel="送出中" aria-label="送出請求">
             送出請求
           </Button>
         </div>
@@ -363,7 +369,9 @@ function NewRequestSheet({ onClose }: { onClose: () => void }) {
 }
 
 const InboxPage: PageComponent = () => {
-  const [creating, setCreating] = useState(false);
+  const params = new URLSearchParams(location.value.path.split('?')[1]);
+  const fromRun = params.get('source_run_id') ?? '';
+  const [creating, setCreating] = useState(() => Boolean(fromRun));
   const titleRef = useLargeTitle<HTMLHeadingElement>();
   const myId = me.value?.user.id;
   const all = requests.value;
@@ -416,7 +424,7 @@ const InboxPage: PageComponent = () => {
                   <li key={item.id} class="list-item history-row">
                     <span class="file-body">
                       <span class="file-name">{item.description}</span>
-                      <span class="file-meta">來自 {personName(item.requester_user_id)}</span>
+                      <span class="file-meta">來自 {personName(item.requester_user_id, item.requester_name)}</span>
                     </span>
                     <StateBadge state={item.state} />
                   </li>
@@ -426,7 +434,10 @@ const InboxPage: PageComponent = () => {
           ) : null}
         </>
       )}
-      {creating ? <NewRequestSheet onClose={() => setCreating(false)} /> : null}
+      {creating ? <NewRequestSheet fromRun={fromRun} onClose={() => {
+        setCreating(false);
+        if (fromRun) navigate('/inbox', { replace: true });
+      }} /> : null}
     </div>
   );
 };

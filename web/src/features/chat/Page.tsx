@@ -3,12 +3,11 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/ho
 import type { Message, Room, Run } from '../../protocol/types';
 import { IconChat, navigate, registerTopbar, useLargeTitle, type Location, type PageComponent } from '../../app/router';
 import { cancelRun, createRoom, describeActionError, discardMessage, pendingWorkspaceVersion, retryMessage, sendMessage } from '../../sync/actions';
-import { watchRoom } from '../../sync/client';
+import { loadOlderMessages, watchRoom } from '../../sync/client';
 import {
   messages,
   pendingMessages,
   previewText,
-  resourceVersion,
   rooms,
   runs,
   snapshotLoaded,
@@ -22,13 +21,10 @@ import { EmptyState, InlineError, Skeleton, useStickToBottom } from '../../ui/St
 import { RunCard, runIsStopping } from '../runs/Controls';
 import {
   baselineSeen,
-  ensureRoomSummaries,
   markSeen,
-  refreshRoomRuns,
   relativeTime,
   roomIsUnread,
   roomLastMessage,
-  roomRuns,
 } from './summaries';
 
 function NewRoomSheet({ onClose }: { onClose: () => void }) {
@@ -109,8 +105,8 @@ function activeRun(list: Run[]): Run | undefined {
   return live.length > 0 ? live[live.length - 1] : undefined;
 }
 
-function summaryText(message: Message): string {
-  const text = message.text.replace(/\s+/g, ' ').trim();
+function summaryText(message: NonNullable<ReturnType<typeof roomLastMessage>>): string {
+  const text = message.preview.replace(/\s+/g, ' ').trim();
   return message.author_kind === 'user' ? `你：${text}` : text;
 }
 
@@ -119,7 +115,7 @@ const longPressMs = 480;
 function RoomRow({ room, now, onMenu }: { room: Room; now: number; onMenu: (room: Room) => void }) {
   const href = `/rooms/${encodeURIComponent(room.id ?? '')}`;
   const last = roomLastMessage(room);
-  const live = activeRun(roomRuns(room));
+  const live = room.active_run;
   const unread = !live && roomIsUnread(room);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const origin = useRef<{ x: number; y: number } | null>(null);
@@ -143,7 +139,7 @@ function RoomRow({ room, now, onMenu }: { room: Room; now: number; onMenu: (room
   else if (room.last_seq > 0) sub = <span class="room-row-sub room-row-sub-loading" aria-label="載入摘要中" />;
   else sub = <span class="room-row-sub is-muted">還沒有訊息</span>;
 
-  const status = live ? runStatus(live).label : unread ? '有新訊息' : '';
+  const status = live ? runStatus({ id: live.id, state: live.status }).label : unread ? '有新訊息' : '';
   return (
     <a
       href={href}
@@ -270,17 +266,11 @@ function RoomList() {
   const headingRef = useLargeTitle<HTMLHeadingElement>();
   const list = rooms.value;
   const now = useNow();
-  const runsVersion = resourceVersion('runs');
   const roomKey = list.map((room) => `${room.id}:${room.last_seq}`).join('|');
 
   useEffect(() => {
     baselineSeen(list);
-    ensureRoomSummaries(list);
   }, [roomKey]);
-
-  useEffect(() => {
-    refreshRoomRuns(rooms.peek());
-  }, [runsVersion, roomKey]);
 
   if (!snapshotLoaded.value && list.length === 0) {
     return (
@@ -344,8 +334,8 @@ interface RunStatus {
   live: boolean;
 }
 
-function runStatus(run: Run): RunStatus {
-  if (runIsStopping(run)) return { label: '停止中', tone: 'waiting', live: true };
+function runStatus(run: Pick<Run, 'id' | 'state'>, stopping = false): RunStatus {
+  if (stopping || String(run.state) === 'cancel_requested') return { label: '停止中', tone: 'waiting', live: true };
   const hasPreview = run.id ? previewText(run.id) !== null : false;
   switch (run.state) {
     case 'queued':
@@ -379,8 +369,8 @@ function RoomHeaderStatus({ current }: { current: Location }) {
   const id = current.params.id ?? '';
   const room = rooms.value.find((item) => item.id === id);
   const run = latestRun(runs.value[id] ?? []);
-  const status = run ? runStatus(run) : null;
   const stopping = run ? runIsStopping(run) : false;
+  const status = run ? runStatus(run, stopping) : null;
   const canCancel = Boolean(run && status?.live && !stopping);
 
   async function onCancel() {
@@ -399,7 +389,7 @@ function RoomHeaderStatus({ current }: { current: Location }) {
         <h1 class="topbar-title is-stacked">{room?.title || '對話'}</h1>
         <p class={`topbar-sub tone-${status?.tone ?? 'neutral'}`} role="status" aria-label={status ? `執行狀態：${status.label}` : '主 bot'}>
           {status?.live ? <span class="topbar-live" aria-hidden="true" /> : null}
-          <span>主 bot</span>
+          <span>{room?.bot_name || '主 bot'}</span>
           {status ? (
             <>
               <span aria-hidden="true"> · </span>
@@ -593,6 +583,37 @@ function RoomDetail({ id }: { id: string }) {
   const lastRunSignature = runList.map((run) => `${run.id}:${run.state}`).join('|');
   const { ref, atBottom, scrollToBottom } = useStickToBottom<HTMLDivElement>(`${timeline.length}:${lastRunSignature}`);
   const lastSeq = room?.last_seq ?? 0;
+  const earliest = list[0]?.seq;
+  const [olderExhausted, setOlderExhausted] = useState(false);
+  const [olderError, setOlderError] = useState<string | null>(null);
+  const restoreFrom = useRef<{ node: HTMLElement; top: number; previous: number } | null>(null);
+
+  useLayoutEffect(() => {
+    const anchor = restoreFrom.current;
+    if (!anchor || anchor.previous === earliest) return;
+    const scroll = anchor.node.closest<HTMLElement>('.room-scroll');
+    if (scroll && anchor.node.isConnected) scroll.scrollTop += anchor.node.getBoundingClientRect().top - anchor.top;
+    restoreFrom.current = null;
+  }, [earliest]);
+
+  async function loadOlder(event: MouseEvent) {
+    if (!earliest || earliest <= 1) return;
+    setOlderError(null);
+    try {
+      const scroll = (event.currentTarget as HTMLButtonElement | null)?.closest('.room-scroll');
+      // 錨定第一個已顯示的訊息；載入後不要把正在閱讀的位置拉到底。
+      const node = scroll?.querySelector<HTMLElement>('[data-seq]');
+      if (node) restoreFrom.current = { node, top: node.getBoundingClientRect().top, previous: earliest };
+      const count = await loadOlderMessages(id, earliest);
+      if (count === 0) {
+        restoreFrom.current = null;
+        setOlderExhausted(true);
+      }
+    } catch (error) {
+      restoreFrom.current = null;
+      setOlderError(describeActionError(error));
+    }
+  }
 
   useEffect(() => {
     if (room?.id) markSeen(room.id, lastSeq);
@@ -633,6 +654,14 @@ function RoomDetail({ id }: { id: string }) {
           </div>
         ) : (
           <div class="timeline">
+            {!olderExhausted && earliest !== undefined && earliest > 1 ? (
+              <div class="room-history">
+                <Button variant="secondary" size="sm" busyLabel="載入中" onPress={loadOlder}>
+                  載入較早訊息
+                </Button>
+                <InlineError text={olderError} />
+              </div>
+            ) : null}
             {timeline.map((item) => (
               <div key={item.key} class="timeline-item">
                 {item.node}

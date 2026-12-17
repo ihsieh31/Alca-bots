@@ -85,11 +85,7 @@ func TestWorkerRejectsTamperedWorkspaceBeforeSpawn(t *testing.T) {
 func TestWorkerIntegrityWithoutSocket(t *testing.T) {
 	for _, changedManifest := range []bool{false, true} {
 		t.Run(map[bool]string{false: "內容", true: "manifest"}[changedManifest], func(t *testing.T) {
-			home, err := os.MkdirTemp("/private/tmp", "alca-integrity-")
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer os.RemoveAll(home)
+			home := t.TempDir()
 			dir := filepath.Join(home, ".alca/workspaces/ver_1")
 			if err := os.MkdirAll(dir, 0o700); err != nil {
 				t.Fatal(err)
@@ -133,11 +129,7 @@ func TestWorkerIntegrityWithoutSocket(t *testing.T) {
 }
 
 func TestRestartPreservesStoppedEvidenceAndRejectsPending(t *testing.T) {
-	home, err := os.MkdirTemp("/private/tmp", "alca-state-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(home)
+	home := t.TempDir()
 	j, err := openAttemptJournal(home)
 	if err != nil {
 		t.Fatal(err)
@@ -172,11 +164,7 @@ func TestRestartPreservesStoppedEvidenceAndRejectsPending(t *testing.T) {
 }
 
 func TestWorkerRejectsTamperingAtFinalization(t *testing.T) {
-	home, err := os.MkdirTemp("/private/tmp", "alca-finalize-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(home)
+	home := t.TempDir()
 	dir := filepath.Join(home, ".alca/workspaces/ver_1")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)

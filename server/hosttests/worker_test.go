@@ -7,8 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,87 +20,140 @@ import (
 	"github.com/ihsieh31/alca-bots/server/pkg/protocol/rpc"
 )
 
-func noWorkerProcesses() bool {
-	dataRoot := os.Getenv("ALCA_DATA")
-	if dataRoot == "" {
-		return false
-	}
-	entries, err := os.ReadDir(filepath.Join(dataRoot, "run", "workers"))
+// Observe the process table without contacting an RPC endpoint: the normal
+// Status client would itself activate an idle worker and invalidate H2.
+func memberWorkerUIDs(ctx context.Context) (map[string]uint32, error) {
+	output, err := exec.CommandContext(ctx, "ps", "-axww", "-o", "uid=", "-o", "command=").Output()
 	if err != nil {
-		return false
+		return nil, err
 	}
-	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), "worker-") && strings.HasSuffix(entry.Name(), ".sock") {
-			return false
+	result := make(map[string]uint32)
+	for _, line := range strings.Split(string(output), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 5 || filepath.Base(fields[1]) != "alcad" || fields[2] != "worker" {
+			continue
+		}
+		for i := 3; i+1 < len(fields); i++ {
+			if fields[i] != "-member" {
+				continue
+			}
+			n, err := strconv.ParseUint(fields[0], 10, 32)
+			if err != nil {
+				return nil, err
+			}
+			if _, exists := result[fields[i+1]]; exists {
+				return nil, errors.New("同一成員有多個 worker")
+			}
+			result[fields[i+1]] = uint32(n)
+			break
 		}
 	}
-	return true
+	return result, nil
 }
 
 func TestHostH2WorkerOnDemand(t *testing.T) {
 	const id = "H2"
 	state := loadHostState(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 240*time.Second)
 	defer cancel()
-	if !noWorkerProcesses() {
-		failCase(t, id, errors.New("起始時仍有 worker socket；請先讓空閒 worker 退出"))
-	}
-	api := newAPIClient(state)
-	var room protocolRoom
-	status, err := api.post(ctx, state.sessions[0], "/rooms", map[string]any{"client_id": "hosttests-h2", "title": "H2"}, &room)
+	workers, err := memberWorkerUIDs(ctx)
 	if err != nil {
 		failCase(t, id, err)
 	}
-	if err := requireStatus(status, 201, "/rooms"); err != nil {
-		failCase(t, id, err)
+	if len(workers) != 0 {
+		failCase(t, id, errors.New("起始時已有成員 worker；請等閒置退出後再跑"))
 	}
-	var message struct {
-		ID  string `json:"id"`
-		Seq int64  `json:"seq"`
-	}
-	status, err = api.post(ctx, state.sessions[0], "/rooms/"+room.ID+"/messages", map[string]any{"client_id": "hosttests-h2-msg", "text": "hosttests H2"}, &message)
-	if err != nil {
-		failCase(t, id, err)
-	}
-	if err := requireStatus(status, 201, "/rooms/{id}/messages"); err != nil {
-		failCase(t, id, err)
-	}
-	var runs struct {
-		Items []struct {
-			ID    string            `json:"id"`
-			State protocol.RunState `json:"state"`
-		} `json:"items"`
-	}
-	status, err = api.get(ctx, state.sessions[0], "/runs?room_id="+room.ID, &runs)
-	if err != nil {
-		failCase(t, id, err)
-	}
-	if err := requireStatus(status, 200, "/runs"); err != nil {
-		failCase(t, id, err)
-	}
-	if len(runs.Items) == 0 || runs.Items[0].ID == "" {
-		failCase(t, id, errors.New("送訊息後沒有建立 run"))
-	}
+
+	identities := make(map[string]uint32)
 	for _, session := range state.sessions[:2] {
 		identity := workerIdentity(session)
-		if identity.Name == "" || identity.Home == "" || identity.UID == 0 {
-			failCase(t, id, errors.New("工作階段缺 worker 的 name/home/uid，無法比對身分"))
+		name := strings.TrimPrefix(identity.Name, "alca-")
+		if name == "" || identity.UID == 0 || identity.UID == state.cfg.ServiceUID {
+			failCase(t, id, errors.New("需要不同於 coordinator 的有效成員 uid"))
 		}
-		workerStatus, err := newRealWorkers(state).Status(ctx, identity)
+		for _, uid := range identities {
+			if uid == identity.UID {
+				failCase(t, id, errors.New("需要兩個不同的成員 uid"))
+			}
+		}
+		identities[name] = identity.UID
+	}
+
+	clientID := fmt.Sprintf("hosttests-h2-%d", time.Now().UnixNano())
+	failures := make(chan error, 2)
+	var dispatched sync.WaitGroup
+	for i, session := range state.sessions[:2] {
+		dispatched.Add(1)
+		go func() {
+			defer dispatched.Done()
+			api := newAPIClient(state)
+			var room protocolRoom
+			status, err := api.post(ctx, session, "/rooms", map[string]any{"client_id": fmt.Sprintf("%s-%d-room", clientID, i), "title": "H2"}, &room)
+			if err == nil {
+				err = requireStatus(status, 201, "/rooms")
+			}
+			if err != nil {
+				failures <- err
+				return
+			}
+			status, err = api.post(ctx, session, "/rooms/"+room.ID+"/messages", map[string]any{"client_id": fmt.Sprintf("%s-%d-message", clientID, i), "text": "請用一句話回答：這是 H2 的合成測試。"}, nil)
+			if err == nil {
+				err = requireStatus(status, 201, "/rooms/{id}/messages")
+			}
+			failures <- err
+		}()
+	}
+	dispatched.Wait()
+	close(failures)
+	for err := range failures {
 		if err != nil {
 			failCase(t, id, err)
 		}
-		if workerStatus.UserID != "" && workerStatus.UserID != identity.UserID {
-			failCase(t, id, fmt.Errorf("worker 回 UserID=%s，預期 %s", workerStatus.UserID, identity.UserID))
-		}
-		if err := evidenceFile(state, "h2-worker-"+strings.TrimPrefix(identity.Name, "alca-")+".json"); err != nil {
+	}
+
+	started := make(map[string]time.Time)
+	deadline := time.Now().Add(60 * time.Second)
+	for len(started) < 2 {
+		workers, err = memberWorkerUIDs(ctx)
+		if err != nil {
 			failCase(t, id, err)
 		}
+		for name, uid := range workers {
+			if want, ok := identities[name]; ok {
+				if want != uid {
+					failCase(t, id, errors.New("worker 的程序 uid 與成員帳號不符"))
+				}
+				if _, seen := started[name]; !seen {
+					started[name] = time.Now()
+				}
+			}
+		}
+		if ctx.Err() != nil || time.Now().After(deadline) {
+			failCase(t, id, errors.New("兩位成員未各自按需啟動 worker"))
+		}
+		if len(started) < 2 {
+			time.Sleep(time.Second)
+		}
 	}
-	if err := evidenceFile(state, "h2-worker.json"); err != nil {
-		failCase(t, id, err)
+	for {
+		workers, err = memberWorkerUIDs(ctx)
+		if err != nil {
+			failCase(t, id, err)
+		}
+		for name, since := range started {
+			if _, exists := workers[name]; !exists && time.Since(since) < 115*time.Second {
+				failCase(t, id, errors.New("worker 在預期的 120 秒閒置窗口前退出"))
+			}
+		}
+		if len(workers) == 0 {
+			break
+		}
+		if ctx.Err() != nil {
+			failCase(t, id, errors.New("成員 worker 未在觀察時間內退出"))
+		}
+		time.Sleep(time.Second)
 	}
-	reportResult(t, id, "PASS", "送工作後 run 建立，私有證據記錄 worker 啟動")
+	reportResult(t, id, "PASS", "兩位成員派工後各自的 uid 啟動 worker，工作後觀察到閒置退出")
 }
 
 func TestHostP2OSAndApplicationIsolation(t *testing.T) {

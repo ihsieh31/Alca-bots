@@ -4,18 +4,13 @@ package host
 
 import (
 	"context"
-	"os"
 	"testing"
 	"time"
 )
 
 // 使用真正的系統 sleep 程序驗證程序識別與回收，不偽造引擎 CLI。
 func TestHostRestartReclaimsRecordedProcess(t *testing.T) {
-	home, err := os.MkdirTemp("/private/tmp", "alca-reclaim-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(home)
+	home := t.TempDir()
 	proc, err := (osProcessRunner{}).Start(context.Background(), processSpec{Path: "/bin/sleep", Args: []string{"60"}})
 	if err != nil {
 		t.Fatal(err)

@@ -6,6 +6,10 @@
 
 M1 就用最終的帳號模型：`alcad` 以 `_alca` 執行；`alca-helper` 是唯一的 root 程序，負責建帳號、設 ACL、啟動與停止成員 worker；引擎由各成員自己的 worker 以成員 uid 開。對外 HTTPS 由 Tailscale Serve 轉到 gateway 的 127.0.0.1 listener，不用 `tsnet` 或 node binding；`alca-sessiond`、ego lite、沙盒與 Web Push 留到 M5。之後的階段加新的 helper 操作與新的部署元件；這套邊界屬於[核心機制](../STAGES.md#核心機制)，改動既有行為要先經使用者核准。M0 選定引擎與核准見 [DECISIONS](../DECISIONS.md#階段切換與-M0-選定引擎)。
 
+在部署用 Mac 的乾淨 checkout 執行 `make bundle-m1`，產物在 `dist/`。這會用 lockfile 安裝 Web 相依、建置並嵌入手機介面，再編譯 `alcad` 與 helper。封包只含兩個執行檔、設定產生器、版本資訊、範例設定及 LaunchDaemon 範本；不包含帳號、憑證或現有資料。封包是安裝材料，不會自己建立帳號或啟動服務。
+
+管理者可先用封包中的 `bin/prepare-m1.py`（Python 3.9+）產生候選設定，不直接寫入系統目錄。用 `id -u _alca` 和主機管理群組的實際 GID 填入參數；`--output` 是尚不存在的私有暫存目錄。產出的 `alca.toml` 與兩份 plist 以 `/Library/Application Support/Alca` 為安裝根目錄，與 helper 產生成員 worker 的路徑一致。核對後再由管理者安裝。
+
 1. 安裝程式建立 `_alca` 服務帳號，用 LaunchDaemon 啟動 `alcad`（`_alca`，KeepAlive）與 `alca-helper`（root）。只有 `_alca` 持有應用 SQLite、vault 與 audit；成員的引擎登入資料由各成員帳號或 vault 保存。
 2. 主機管理者在終端機以 `alcad` 的 control socket 建立擁有者（`bootstrap.create_owner`），取得擁有者的一次性開通碼。
 3. Tailscale Serve 以真 tailnet HTTPS 將手機請求轉到 `alcad` 的 loopback listener；應用身份與房間、交付權限由 Identity 與領域模組檢查。

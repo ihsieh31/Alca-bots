@@ -149,9 +149,8 @@ func Assemble(ctx context.Context, cfg Config, deps Dependencies) (*App, error) 
 
 	contextLibrary := &contextpackLibrary{Library: library}
 	contextBuilder := &workspaceContextBuilder{
-		builder:    contextpack.New(botService, messagingService, contextLibrary, governanceService, emptyToolCatalog{}, ""),
-		messages:   messagingService,
-		workspaces: contextLibrary,
+		builder:  contextpack.New(botService, messagingService, contextLibrary, governanceService, emptyToolCatalog{}, ""),
+		messages: messagingService,
 	}
 	var engineService orchestrator.Engine = deps.Engine
 	if engineService == nil {
@@ -502,48 +501,23 @@ type workspaceContextBuilder struct {
 	messages interface {
 		HistoryThrough(context.Context, string, string, int64, int) ([]protocol.Message, error)
 	}
-	workspaces interface {
-		Workspace(context.Context, string, string) (protocol.Workspace, error)
-		FreezeWorkspace(context.Context, protocol.Principal, string) (protocol.Workspace, error)
-		Open(context.Context, protocol.Principal, string, string) (io.ReadCloser, error)
-		ReadBotFile(context.Context, string, string, string) ([]byte, error)
-	}
 }
 
 func (b *workspaceContextBuilder) Build(ctx context.Context, in contextpack.BuildInput) (protocol.Snapshot, error) {
-	if strings.TrimSpace(in.WorkspaceVersion) != "" {
-		snapshot, err := b.builder.Build(ctx, in)
-		if err == nil {
-			return snapshot, nil
-		}
-		var protocolErr *protocol.Error
-		if !errors.As(err, &protocolErr) || protocolErr.Code != "not_found" {
-			return protocol.Snapshot{}, err
-		}
-	}
+	// Resolve the version from the immutable trigger message; a missing artifact
+	// must fail the run, never fall back to the live workspace.
 	history, err := b.messages.HistoryThrough(ctx, in.OwnerUserID, in.RoomID, in.TriggerSeq, 1)
-	if err != nil || len(history) == 0 || history[len(history)-1].WorkspaceVersion == "" {
-		return protocol.Snapshot{}, fmt.Errorf("alcad: 查無觸發訊息的工作區版本: %w", err)
-	}
-	workspace, err := b.workspaces.Workspace(ctx, in.OwnerUserID, history[len(history)-1].WorkspaceVersion)
 	if err != nil {
-		return protocol.Snapshot{}, fmt.Errorf("alcad: 查詢工作區: %w", err)
+		return protocol.Snapshot{}, fmt.Errorf("alcad: 查詢觸發訊息: %w", err)
 	}
-	in.WorkspaceVersion = workspace.Version
-	snapshot, buildErr := b.builder.Build(ctx, in)
-	if buildErr == nil {
-		return snapshot, nil
+	if len(history) != 1 || history[0].ID != in.TriggerMessageID ||
+		history[0].Seq != in.TriggerSeq || history[0].WorkspaceVersion == "" {
+		return protocol.Snapshot{}, messaging.ErrNotFound
 	}
-	var protocolErr *protocol.Error
-	if !errors.As(buildErr, &protocolErr) || protocolErr.Code != "not_found" {
-		return protocol.Snapshot{}, buildErr
+	if in.WorkspaceVersion != "" && in.WorkspaceVersion != history[0].WorkspaceVersion {
+		return protocol.Snapshot{}, messaging.ErrNotFound
 	}
-	created, freezeErr := b.workspaces.FreezeWorkspace(ctx,
-		protocol.Principal{UserID: in.OwnerUserID}, "workspace")
-	if freezeErr != nil {
-		return protocol.Snapshot{}, fmt.Errorf("alcad: 凍結工作區: %w", freezeErr)
-	}
-	in.WorkspaceVersion = created.Version
+	in.WorkspaceVersion = history[0].WorkspaceVersion
 	return b.builder.Build(ctx, in)
 }
 

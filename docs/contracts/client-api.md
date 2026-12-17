@@ -20,6 +20,7 @@
 | 方法 | 路徑 | M1 的請求與回應 |
 |---|---|---|
 | GET | /me | 固定回 `{user,policy,min_client_version:"m1"}`。 |
+| GET | /team | 回 `{items:[{id,display_name}]}`，只列 active 成員供取檔請求選擇，不暴露帳號、角色或主機欄位。 |
 | GET | /rooms | 回 `{items:[Room]}`，只含本人房間；每筆含 `last_message`（`{id,author_kind,preview,created_at}` 或 null，preview 是純文字前 140 字）、`bot_name`、`active_run`（`{id,status}` 或 null，status 為既有 RunState），以批次查詢取得。`Workspace.Root` 不出現在任何回應。 |
 | GET | /rooms/{id}/messages | 返回可見訊息的固定 ID/seq。可用最近一頁，舊資料另讀。 |
 | GET | /runs?room_id=… | 返回 run 的狀態／目前嘗試及已提交的最終訊息 ID。可用活動 run，舊資料另讀。 |
@@ -32,7 +33,7 @@
 | GET | /access-requests | 回 `{items:[AccessRequest]}`，只列與目前身份相關的請求；每筆含 `requester_name` 與 `owner_name`（請求雙方的顯示名稱）。對 requester 保留 `source_run_id` 與 `delivery`，對 owner 的投影移除 `source_run_id`。此投影不代表一般成員取得 `/admin/users` 的讀取權限。 |
 | POST | /access-requests | 建立（`POST`）帶 `RequestSpec`：`{client_id,owner_user_id,description,reason,source_run_id?,paths}`，回單一 `AccessRequest`。來源 run 只在請求者的畫面用來返回工作。 |
 | POST | /access-requests/{id}/decide | 本人作決定，核准帶固定決定鍵與從自己檔案選定的路徑（要給的檔不在主機上時，先用 `PUT /files` 放進自己的檔案）。回應原本或新提交的終態，內容不同的核准重送回 `409 conflict`。 |
-| POST | /access-requests/{id}/cancel | 請求者可撤回待決項。回應原本或新提交的終態。 |
+| POST | /access-requests/{id}/cancel | 請求者可撤回待決項。首次與重送撤回都回同一個 cancelled；如果核准、拒絕或逾期已勝出，回 `409 conflict`。 |
 | GET | /deliveries/{id}?name=<manifest中的顯示名> | Sharing 重新驗證 session 對應的請求者與交付 ID，追加授權下載收據，再由 files 讀檔並比對 `Delivery.files[].name` 與 sha256 後回檔；一次只回一個檔案，多檔依 manifest 逐一下載。以附件下載回應、停用共用快取，不揭露主机路徑。 |
 | GET | /devices | 列出自己的裝置。 |
 | DELETE | /devices/{id} | 撤銷自己的裝置。 |
@@ -54,6 +55,7 @@
 |---|---|---|---|---|
 | POST | /pair | 用配對碼配對，手機 Web 設定裝置 session；其他客戶端使用自己的裝置 token | — | identity |
 | GET | /me | 我的資料、角色、有效政策摘要 | 任一 | identity、governance |
+| GET | /team | 已開通成員的 ID 與顯示名稱 | 任一 active 成員 | identity |
 | GET | /devices | 我的裝置 | 任一 | identity |
 | DELETE | /devices/{id} | 撤銷我的裝置 | 任一 | identity |
 | POST | /devices/pair-code | 產生新增裝置用的配對碼 | 任一 | identity |

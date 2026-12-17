@@ -278,16 +278,35 @@ type testWorkerEnv struct {
 
 func newTestWorkerEnv(t *testing.T) *testWorkerEnv {
 	t.Helper()
-	dir, err := os.MkdirTemp("/private/tmp", "alca-t08-")
-	if err != nil {
-		t.Fatalf("建立暫存目錄: %v", err)
+	// Keep the full pathname below macOS's 104-byte Unix socket buffer.
+	// On macOS TMPDIR can be long, and /tmp resolves to /private/tmp.
+	const socketSuffix = "data/run/workers/b/worker.sock"
+	const prefix = "alca-t08-"
+	dir := ""
+	for _, root := range []string{os.TempDir(), "/tmp"} {
+		root, err := filepath.EvalSymlinks(root)
+		if err != nil {
+			continue
+		}
+		candidate, err := os.MkdirTemp(root, prefix)
+		if err != nil {
+			continue
+		}
+		if len(filepath.Join(candidate, socketSuffix)) < 104 {
+			dir = candidate
+			break
+		}
+		_ = os.Remove(candidate)
+	}
+	if dir == "" {
+		t.Fatal("找不到可使用的短 Unix socket 暫存路徑")
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 
 	dataRoot := filepath.Join(dir, "data")
 	home := filepath.Join(dataRoot, "homes", "b")
 	workspaceRoot := filepath.Join(home, ".alca", "workspaces")
-	socket := filepath.Join(dataRoot, "run", "workers", "b", "worker.sock")
+	socket := filepath.Join(dir, socketSuffix)
 	for _, path := range []string{home, workspaceRoot, filepath.Dir(socket)} {
 		if err := os.MkdirAll(path, 0o700); err != nil {
 			t.Fatalf("建立目錄 %s: %v", path, err)

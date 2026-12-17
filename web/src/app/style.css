@@ -2681,3 +2681,5 @@ button.list-item:active {
     animation: none;
   }
 }
+
+.room-history { display: grid; justify-items: center; gap: .4rem; padding: .5rem 0; }

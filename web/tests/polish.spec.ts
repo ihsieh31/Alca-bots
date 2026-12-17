@@ -36,6 +36,10 @@ test('testRoomListShowsSummaryTimeAndState', async ({ page }) => {
 
   await expect(list.locator('a.room-row', { hasText: '空白對話' })).toContainText('還沒有訊息');
   await expect(page.getByText('點開查看對話')).toHaveCount(0);
+  // /rooms 的投影一次回傳，房間清單不逐房抓歷史或 run。
+  expect(world.requestsTo('GET', '/runs')).toHaveLength(0);
+  expect(world.requestsTo('GET', '/rooms/r-run/messages')).toHaveLength(0);
+  expect(world.requestsTo('GET', '/rooms/r-new/messages')).toHaveLength(0);
 
   // 進房看過後返回，未讀標記消失。
   await unread.click();
@@ -134,7 +138,9 @@ test('testReturnToSourceRunWithoutPreloadedRun', async ({ page }) => {
   world.requests.push({
     id: 'ar1',
     requester_user_id: 'u-a',
+    requester_name: 'Alice',
     owner_user_id: 'u-b',
+    owner_name: 'Bob',
     description: '第四季財報 PDF',
     reason: '做 Q4 簡報',
     source_run_id: 'run-a',
@@ -153,6 +159,8 @@ test('testReturnToSourceRunWithoutPreloadedRun', async ({ page }) => {
   await expect(back).toBeVisible();
   await back.click();
   await expect(page).toHaveURL(/\/rooms\/r-a$/);
+  expect(world.requestsTo('GET', '/runs/run-a')).toHaveLength(1);
+  expect(world.requestsTo('GET', '/runs').every((item) => !item.search.includes('r-other'))).toBe(true);
 });
 
 test('testNavigationLandmarksHaveDistinctNames', async ({ page }, testInfo) => {

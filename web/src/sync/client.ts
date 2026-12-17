@@ -92,6 +92,7 @@ function fallbackCode(status: number): string {
 }
 
 export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const startedEpoch = sessionEpoch();
   const headers = new Headers(init.headers);
   if (!headers.has('Accept')) headers.set('Accept', 'application/json');
   if (typeof init.body === 'string' && !headers.has('Content-Type')) {
@@ -110,7 +111,7 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
     throw new ApiError(0, 'network_unavailable', 'errors.network_unavailable');
   }
   if (response.status === 401) {
-    handleUnauthorized();
+    if (startedEpoch === sessionEpoch()) handleUnauthorized();
     throw await readError(response);
   }
   if (!response.ok) throw await readError(response);
@@ -189,7 +190,7 @@ function expand(wanted: Set<Resource>): Set<Resource> {
     return new Set<Resource>(['policies', 'rooms', 'messages', 'runs', 'requests', 'credentials', 'devices', 'users']);
   }
   const result = new Set(wanted);
-  if (result.has('messages')) result.add('rooms');
+  if (result.has('messages') || result.has('runs')) result.add('rooms');
   return result;
 }
 
@@ -278,6 +279,17 @@ async function refreshOnce(wanted: Set<Resource>): Promise<void> {
 
 function isManager(role: string | null): boolean {
   return role === 'owner' || role === 'admin';
+}
+
+export async function loadOlderMessages(roomId: string, before: number): Promise<number> {
+  const epoch = sessionEpoch();
+  const page = await request<Items<Message>>(
+    `/rooms/${encodeURIComponent(roomId)}/messages?before=${before}&limit=50`,
+  );
+  if (epoch !== sessionEpoch()) return 0;
+  const items = page.items ?? [];
+  setRoomMessages(roomId, items);
+  return items.length;
 }
 
 export function watchRoom(roomId: string): () => void {
