@@ -178,3 +178,7 @@ worker 依 [RPC](../contracts/rpc.md#worker-完整性與恢復) 在已驗證 uid
 ### M7 Linux 本機身分（僅 alca_m7 建置）
 
 Linux 以連線上的 SO_PEERCRED 取有效 UID、GID，再由 SO_PEERGROUPS 取建立連線當時的附加群組。Peer.Groups 包含主要群組，供 control 原有的管理群組判斷使用。只接受已連線的 Unix stream。無法取得完整憑證時拒絕，不依賴 RPC 自報、PID 查詢或重新查詢目前的群組成員。要求同一主機使用者命名空間與支援 SO_PEERGROUPS 的核心。預設建置仍使用 not_available。
+
+### M7 systemd worker 隔離演練
+
+僅 Linux alca_m7 版本的 helper 在固定資料根目錄與服務 UID 符合時接受兩個預先佈建的測試成員 m7test-a、m7test-b。啟動另需 root 管理的 /etc/alca/linux-worker-drill 空檔。只允許固定 systemctl start、stop 與固定單元名稱。停用演練旗標後仍可停止這兩個測試 worker。user.create、user.disable 與 ACL 仍不提供 Linux 佈建功能。不得在正式環境使用測試帳號。

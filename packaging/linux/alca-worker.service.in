@@ -1,0 +1,30 @@
+[Unit]
+Description=Alca isolated drill worker %i
+ConditionPathExists=/etc/alca/linux-host-ready
+ConditionPathExists=/etc/alca/linux-worker-drill
+After=alca-helper.service
+PartOf=alca-helper.service
+
+[Service]
+Type=exec
+User=alca-%i
+Group=alca-%i
+WorkingDirectory=/var/lib/alca/homes/%i
+Environment=HOME=/var/lib/alca/homes/%i
+ExecStart=/usr/libexec/alca/alcad worker -member %i -config /etc/alca/alca.toml
+Restart=no
+KillMode=control-group
+TimeoutStopSec=15s
+UMask=0007
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+LimitCORE=0
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/alca/homes/%i /var/lib/alca/run/workers/%i
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
