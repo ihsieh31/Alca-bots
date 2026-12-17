@@ -14,6 +14,8 @@ policy_approvals(id, user_id, run_id, action_id, kind, fingerprint, summary,
                  state[pending|approved|denied|expired|claimed|completed|unknown],
                  created_at_ms, expires_at_ms, decided_by_device, claim_key)
     -- UNIQUE(user_id, run_id, action_id); claim_key 不對客戶端公開
+policy_approval_receipts(seq, receipt_id, approval_id, occurred_at_ms,
+                         actor_kind, user_id, action, state)
 ```
 
 ## 提供的操作
@@ -23,11 +25,13 @@ Decide(ctx, p Principal, a Action) (Decision, error)
 
 Request(ctx, actor Principal, action Action, summary string) (Approval, error)
 Get(ctx, actor Principal, approvalID string) (Approval, error)
+ListPending(ctx, actor Principal) ([]Approval, error)
 Decide(ctx, actor Principal, approvalID, fingerprint string, decision State) (Approval, error)
 Claim(ctx, actor Principal, approvalID string, action Action, key string) (ClaimResult, error)
 Finish(ctx, actor Principal, approvalID string, action Action, key string, outcome State) (Approval, error)
 
-// 組裝層負責將 approval.ask／Wait、ListPending 和 UI 路由接到持久狀態。
+Receipts(ctx, afterSeq int64, limit int) ([]ReceiptAt, error)  // 僅內部稽核投影
+// 組裝層負責將 approval.ask／Wait 接到持久狀態。
 Rules: List / Put / Delete（org 層級需 admin.manage）
 ```
 
@@ -70,7 +74,13 @@ Rules: List / Put / Delete（org 層級需 admin.manage）
 
 組裝層從已驗證的請求產生 Principal，管理員角色不代替資源擁有者。伺服器端 `approval.request`、`approval.claim` 由組裝層個別賦予；其中 `approval.claim` 只給受信任的執行端。開始前由執行端另外確認 run 仍可執行。核准事件、通知和稽核收據以提交後的持久狀態為準；事件只提示讀取狀態，不充當認領憑證。
 
-此基礎實作只提供 SQLite 生命週期、核准和一次性認領；UI、事件投影、稽核及執行端由 M5 整合。記住偏好屬於政策設定，不沿用此單次動作的核准紀錄。
+### 只給本人裝置的介面與稽核
+
+- 入口用現有裝置 session 和 `approval.decide`。同源 `GET /api/v1/approvals` 列本人前 100 筆尚未過期的待決請求；`GET /api/v1/approvals/{id}` 顯示本人單筆狀態。對非本人回找不到，即使有 admin 角色。
+- 同源 `POST /api/v1/approvals/{id}/decide` 接 `{"decision":"approved","fingerprint":"..."}` 或 `denied`。過期時回傳實際狀態 `expired` 而非核准。畫面顯示安全摘要，不傳內部認領鍵、動作參數或憑證。HTTP 沒有申請、認領或執行端點。
+- 建立及每次狀態轉移與稽核收據同交易提交；重送既有狀態不另新增收據。由稽核投影依 `seq` 續讀，使用穩定 `receipt_id` 冪等追加，再推進稽核游標。只存方案狀態、對象與行為，不記錄摘要、指紋、裝置 ID 或憑證。純列表讀取不落過期狀態；對單筆查詢或決定時才更新過期與收據。
+
+此基礎實作包含 SQLite 生命週期與可選用的 HTTP 轉接器。由 M5 組裝啟用路由、事件、稽核投影和執行端；M1 不變。記住偏好屬於政策設定，不沿用此單次動作的核准紀錄。
 
 ## 擴充點
 - 新的分類器：實作 `Classifier` 並註冊。

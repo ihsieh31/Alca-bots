@@ -121,7 +121,7 @@ func (s *Approvals) Request(ctx context.Context, actor protocol.Principal, actio
 				return ErrConflict
 			}
 			if row.expire(now) {
-				if err := save(ctx, tx, row); err != nil {
+				if err := save(ctx, tx, row, now); err != nil {
 					return err
 				}
 			}
@@ -141,10 +141,11 @@ func (s *Approvals) Request(ctx context.Context, actor protocol.Principal, actio
 			VALUES(?,?,?,?,?,?,?,?,?,?)`,
 			id, actor.UserID, action.RunID, action.ActionID, action.Kind, action.Fingerprint,
 			summary, Pending, now.UnixMilli(), expires.UnixMilli())
-		if err == nil {
-			output = Approval{ID: id, UserID: actor.UserID, Action: action, Summary: summary, State: Pending, CreatedAt: now, ExpiresAt: expires}
+		if err != nil {
+			return err
 		}
-		return err
+		output = Approval{ID: id, UserID: actor.UserID, Action: action, Summary: summary, State: Pending, CreatedAt: now, ExpiresAt: expires}
+		return receipt(ctx, tx, output, now)
 	})
 	if err != nil {
 		return Approval{}, err
@@ -155,6 +156,30 @@ func (s *Approvals) Request(ctx context.Context, actor protocol.Principal, actio
 // Get is owner-scoped; it persists expiration if no claim has yet started.
 func (s *Approvals) Get(ctx context.Context, actor protocol.Principal, id string) (Approval, error) {
 	return s.change(ctx, actor.UserID, id, func(*record, time.Time) error { return nil })
+}
+
+// ListPending returns only the owner's still-actionable requests, oldest
+// deadline first. As elsewhere, the decision itself rechecks expiration.
+func (s *Approvals) ListPending(ctx context.Context, actor protocol.Principal) ([]Approval, error) {
+	if !actor.Can(DecisionCapability) || actor.UserID == "" || actor.DeviceID == "" {
+		return nil, ErrForbidden
+	}
+	rows, err := s.db.Read(ctx).QueryContext(ctx, approvalSelect+
+		" WHERE user_id=? AND state='pending' AND expires_at_ms>? ORDER BY expires_at_ms,id LIMIT 100",
+		actor.UserID, s.now().UnixMilli())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := []Approval{}
+	for rows.Next() {
+		r, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, r.Approval)
+	}
+	return result, rows.Err()
 }
 
 // Decide requires an authenticated device with explicit human approval power.
@@ -279,7 +304,7 @@ func (r *record) expire(now time.Time) bool {
 const approvalSelect = `SELECT id,user_id,run_id,action_id,kind,fingerprint,summary,state,
 	created_at_ms,expires_at_ms,decided_by_device,claim_key FROM policy_approvals`
 
-func scan(row *sql.Row) (record, error) {
+func scan(row interface{ Scan(...any) error }) (record, error) {
 	var r record
 	var created, expires int64
 	err := row.Scan(&r.ID, &r.UserID, &r.Action.RunID, &r.Action.ActionID, &r.Action.Kind,
@@ -288,11 +313,14 @@ func scan(row *sql.Row) (record, error) {
 	return r, err
 }
 
-func save(ctx context.Context, tx *sql.Tx, r record) error {
+func save(ctx context.Context, tx *sql.Tx, r record, now time.Time) error {
 	_, err := tx.ExecContext(ctx, `UPDATE policy_approvals SET state=?,expires_at_ms=?,
 		decided_by_device=?,claim_key=? WHERE id=? AND user_id=?`,
 		r.State, r.ExpiresAt.UnixMilli(), r.device, r.claimKey, r.ID, r.UserID)
-	return err
+	if err != nil {
+		return err
+	}
+	return receipt(ctx, tx, r.Approval, now)
 }
 
 func (s *Approvals) change(ctx context.Context, owner, id string, fn func(*record, time.Time) error) (Approval, error) {
@@ -315,7 +343,7 @@ func (s *Approvals) change(ctx context.Context, owner, id string, fn func(*recor
 			return err
 		}
 		if r != before {
-			if err := save(ctx, tx, r); err != nil {
+			if err := save(ctx, tx, r, now); err != nil {
 				return err
 			}
 		}
