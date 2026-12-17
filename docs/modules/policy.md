@@ -10,9 +10,10 @@
 ```
 policy_rules(id, scope[org|user], user_id, match_json, decision[allow|sandbox|ask|deny], priority,
              source[default|admin|remembered], created_by, created_at)
-approvals(id, run_id, user_id, risk_class, action_kind, fingerprint, summary, detail_json,
-          state[pending|approved|denied|expired], decided_by, decided_at, expires_at)
-passes(fingerprint, run_chain_id, approval_id, expires_at, used_at)      -- 一次性放行券
+policy_approvals(id, user_id, run_id, action_id, kind, fingerprint, summary,
+                 state[pending|approved|denied|expired|claimed|completed|unknown],
+                 created_at_ms, expires_at_ms, decided_by_device, claim_key)
+    -- UNIQUE(user_id, run_id, action_id); claim_key 不對客戶端公開
 ```
 
 ## 提供的操作
@@ -20,10 +21,13 @@ passes(fingerprint, run_chain_id, approval_id, expires_at, used_at)      -- 一�
 Decide(ctx, p Principal, a Action) (Decision, error)
 // Decision{Kind: allow|sandbox|ask|deny, Risk, Reason, Alternative, ApprovalID}
 
-Ask(ctx, p Principal, a Action, summary string) (ApprovalID, error)      // approval.ask 與 R3 共用
-Wait(ctx, approvalID, max time.Duration) (Outcome, error)                 // 程序內等待（預設 3 分鐘）
-Resolve(ctx, by Principal, approvalID, outcome Outcome, remember bool) error
-ListPending(ctx, userID) ([]Approval, error)
+Request(ctx, actor Principal, action Action, summary string) (Approval, error)
+Get(ctx, actor Principal, approvalID string) (Approval, error)
+Decide(ctx, actor Principal, approvalID, fingerprint string, decision State) (Approval, error)
+Claim(ctx, actor Principal, approvalID string, action Action, key string) (ClaimResult, error)
+Finish(ctx, actor Principal, approvalID string, action Action, key string, outcome State) (Approval, error)
+
+// 組裝層負責將 approval.ask／Wait、ListPending 和 UI 路由接到持久狀態。
 Rules: List / Put / Delete（org 層級需 admin.manage）
 ```
 
@@ -59,18 +63,14 @@ Rules: List / Put / Delete（org 層級需 admin.manage）
 - governance 的功能開關會影響決策：例如某人的沙盒被關閉時，R2 的決策改為 ask。
 
 ### 核准的生命週期
-1. `Ask` 建立 approval（pending），計算動作指紋（動作種類 + 正規化參數），發出 `approval.requested`。
-2. orchestrator 在房間貼卡片；notify 推播到擁有者的裝置。
-3. 呼叫端用 `Wait` 在程序內等最多 3 分鐘；拿到結果就直接繼續。
-4. 超過 3 分鐘：呼叫端回覆 bot「已送出 #id」，執行 parked。
-5. `Resolve`：
-   - 核准 → 產生一次性放行券（綁定指紋與鏈，24 小時有效）；
-   - 寫稽核；
-   - 發出 `approval.resolved`（orchestrator 續跑、更新卡片）。
-6. 30 分鐘沒有回應 → `expired`，bot 收到「擁有者未回應」。
+1. 受信任的協調服務從已授權的 run 取得使用者身分，為單次動作配置穩定的 `action_id`，以動作種類與正規化參數的 SHA-256 取得指紋。用 `Request` 保存可顯示的摘要與指紋；同一個人、run、動作重送時回傳原紀錄，內容不同則回衝突。原始憑證及動作參數留在各自的資料擁有者。
+2. 核准畫面向本人顯示摘要並保存當前指紋。使用者明確選擇核准或拒絕，`Decide` 驗證已認證的裝置、`approval.decide`、紀錄擁有者與指紋。核准決定不直接執行動作。待核准時限 30 分鐘；核准後可在 24 小時內認領，逾時由查詢或下一次狀態操作落為 `expired`。
+3. 等待可以在即時畫面或停放後續跑；兩條路都從持久狀態讀取結果，再由受信任的執行端以相同人、run、動作 ID 和指紋呼叫 `Claim`。只有首次交易提交的 `First=true` 可開始執行。相同認領鍵重查只回狀態，另一個鍵不能接手；拒絕、逾時及等待中的紀錄都無法認領。
+4. 收到可確認的執行結果後，使用相同認領鍵記錄 `completed`。認領後失聯或效果無法證實時，保留不可重送的紀錄，在擁有者可見的恢復流程記為 `unknown`（待核對），由人核對後再決定下一步。服務重啟不會把已認領的紀錄恢復為可再執行。
 
-### 放行券
-`Decide` 先查放行券：同一條鏈中出現相同指紋的動作時直接 allow，並標記已使用。
+組裝層從已驗證的請求產生 Principal，管理員角色不代替資源擁有者。伺服器端 `approval.request`、`approval.claim` 由組裝層個別賦予；其中 `approval.claim` 只給受信任的執行端。開始前由執行端另外確認 run 仍可執行。核准事件、通知和稽核收據以提交後的持久狀態為準；事件只提示讀取狀態，不充當認領憑證。
+
+此基礎實作只提供 SQLite 生命週期、核准和一次性認領；UI、事件投影、稽核及執行端由 M5 整合。記住偏好屬於政策設定，不沿用此單次動作的核准紀錄。
 
 ## 擴充點
 - 新的分類器：實作 `Classifier` 並註冊。
