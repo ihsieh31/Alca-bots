@@ -15,17 +15,49 @@ for name in alcad alca-helper; do
     cmp "$name.service" "$units/$name.service"
     grep -Fxq 'ConditionPathExists=/etc/alca/linux-host-ready' "$units/$name.service"
 done
-grep -Fxq 'User=_alca' "$units/alcad.service"
-grep -Fxq "OpenFile=/etc/alca/vault.key:alca-vault:read-only" "$units/alcad.service"
-if grep -q "^OpenFile=" "$units"/alca-helper.service "$units"/alca-worker@*.service; then exit 1; fi
-grep -Fxq 'User=root' "$units/alca-helper.service"
+# Compare the ordered service directives before rewriting paths for syntax checks.
+# A matching line alone can hide a later override or an ExecStart reset.
+check_service() {
+    awk '
+        /^[[:space:]]*\[/ { service = ($0 ~ /^[[:space:]]*\[Service\][[:space:]]*$/) }
+        service && /^[[:space:]]*(User|Group|ExecStart|ExecStartPre|OpenFile|WorkingDirectory|Environment|ReadWritePaths)[[:space:]]*=/ { print }
+    ' "$1" > "$tmp/directives" || return 1
+    diff -u - "$tmp/directives"
+}
+check_service "$units/alcad.service" <<'EOF'
+User=_alca
+Group=_alca
+OpenFile=/etc/alca/vault.key:alca-vault:read-only
+ExecStartPre=/usr/bin/test -S /run/alca/helper.sock
+ExecStart=/usr/libexec/alca/alcad serve -config /etc/alca/alca.toml
+ReadWritePaths=/var/lib/alca
+EOF
+check_helper() {
+    check_service "$1" <<'EOF'
+User=root
+Group=root
+ExecStart=/usr/libexec/alca/alca-helper -socket /run/alca/helper.sock -root /var/lib/alca
+EOF
+}
+check_helper "$units/alca-helper.service"
+# Exercise drift even when both the source and the archive would agree.
+sed 's|/run/alca/helper.sock|/run/alca/other.sock|' "$units/alca-helper.service" > "$tmp/mismatch"
+if check_helper "$tmp/mismatch" >/dev/null; then
+    echo "accepted helper socket outside the drill contract" >&2
+    exit 1
+fi
 for name in m7test-a m7test-b; do
     file="$units/alca-worker@$name.service"
-    grep -Fxq "User=alca-$name" "$file"
-    grep -Fxq "Group=alca-$name" "$file"
+    check_service "$file" <<EOF
+User=alca-$name
+Group=alca-$name
+WorkingDirectory=/var/lib/alca/homes/$name
+Environment=HOME=/var/lib/alca/homes/$name
+ExecStart=/usr/libexec/alca/alcad worker -member $name -config /etc/alca/alca.toml
+ReadWritePaths=/var/lib/alca/homes/$name /var/lib/alca/run/workers/$name
+EOF
     grep -Fxq 'ConditionPathExists=/etc/alca/linux-worker-drill' "$file"
     grep -Fxq 'ConditionPathExists=/etc/alca/linux-host-ready' "$file"
-    grep -Fxq "ExecStart=/usr/libexec/alca/alcad worker -member $name -config /etc/alca/alca.toml" "$file"
     grep -Fxq 'Restart=no' "$file"
 done
 # systemd checks executable presence only. No daemon starts in this test.
