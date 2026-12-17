@@ -100,3 +100,7 @@ Server App 逐項檢查並引導完成：
 - 平台常駐記憶體 ≤ 150MB、閒置 CPU ≤ 0.5%（GOALS §8.1）。
 - 斷電重開後無人介入恢復服務。
 - Mac 與 Linux 都通過同一組端到端流程測試（[FLOWS.md](../FLOWS.md)）。
+
+### M7 systemd 離線封裝
+
+[packaging/linux](../../packaging/linux/) 只產生 systemd 單元封裝，未接入 M1 建置、安裝或開機流程。以 root 管理 /run/alca，helper 建立 root:_alca 0660 的 helper.sock。coordinator 使用 _alca，僅允許寫入 /var/lib/alca 與私有暫存空間。兩個單元都需要 /etc/alca/linux-host-ready，封裝不提供該檔。Linux 的帳號、worker、socket 對端驗證與金鑰管理完成前不得啟用。

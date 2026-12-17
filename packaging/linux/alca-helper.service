@@ -1,0 +1,16 @@
+[Unit]
+Description=Alca account and worker helper
+ConditionPathExists=/etc/alca/linux-host-ready
+RequiresMountsFor=/var/lib/alca
+
+[Service]
+Type=exec
+User=root
+Group=root
+RuntimeDirectory=alca
+RuntimeDirectoryMode=0755
+UMask=0077
+ExecStart=/usr/libexec/alca/alca-helper -socket /run/alca/helper.sock -root /var/lib/alca
+Restart=on-failure
+RestartSec=5s
+LimitCORE=0
