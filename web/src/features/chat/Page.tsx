@@ -1,9 +1,10 @@
 import type { JSX } from 'preact';
+import { lazy, Suspense } from 'preact/compat';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { Message, Room, Run } from '../../protocol/types';
 import { IconChat, navigate, registerTopbar, useLargeTitle, type Location, type PageComponent } from '../../app/router';
 import { cancelRun, createRoom, describeActionError, discardMessage, pendingWorkspaceVersion, retryMessage, sendMessage } from '../../sync/actions';
-import { previewBots } from '../../sync/group-preview';
+import { groupPreviewState, previewBots } from '../../sync/group-preview';
 import { loadOlderMessages, watchRoom } from '../../sync/client';
 import {
   messages,
@@ -575,6 +576,8 @@ function Composer({ room }: { room: Room }) {
   );
 }
 
+const TaskBatches = lazy(() => import("../collaboration/TaskBatches"));
+
 function RoomDetail({ id }: { id: string }) {
   useEffect(() => watchRoom(id), [id]);
   const room = rooms.value.find((item) => item.id === id);
@@ -649,6 +652,9 @@ function RoomDetail({ id }: { id: string }) {
 
   return (
     <div class="room">
+      {isGroup && groupPreviewState.value === "enabled" ? <Suspense fallback={null}>
+        <TaskBatches key={id} roomId={id} runs={runList} bots={catalogue} />
+      </Suspense> : null}
       <div class="room-scroll" ref={ref} role="log" aria-live="polite" aria-label="對話內容">
         {timeline.length === 0 ? (
           <div class="room-empty">

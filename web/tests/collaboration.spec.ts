@@ -17,6 +17,7 @@ test('M1 default and unavailable sessions do not show the preview', async ({ pag
   await expect.poll(() => world.requestsTo('GET', '/preview/bots').length).toBe(1);
   await expect(collaborationLink(page)).toHaveCount(0);
   await expect(page.getByRole('list', { name: '對話列表' }).getByText('原本的對話')).toBeVisible();
+  await expect(page.getByText("子任務批次", { exact: true })).toHaveCount(0);
   await page.goto('/collaboration');
   await expect(page.getByText('目前未開啟協作預覽')).toBeVisible();
   await expect(page.getByRole('button', { name: '新增專職 bot' })).toHaveCount(0);
@@ -90,4 +91,65 @@ test('member creates only their own worker and group, sends a message and reads 
   const reply = log.getByRole('article', { name: 'bot 回覆' }).filter({ hasText: '兩份來源已整理' });
   await expect(reply).toContainText('研究員');
   await expectNoHorizontalOverflow(page);
+});
+
+test('subtask batch retries safely, recovers by receipt, and opens the successful reply', async ({ page }) => {
+  const world = new MockWorld();
+  seedTeam(world);
+  world.previewEnabled = true;
+  const lead = world.addPreviewBot('u-a', '隊長', 'main');
+  const worker = world.addPreviewBot('u-a', '驗證員');
+  const room = world.addRoom('u-a', 'group_tasks', '派工驗證');
+  room.kind = 'group';
+  world.addRoom('u-a', 'subtask_room', '驗證子任務');
+  const source = world.addMessage('group_tasks', 'user', '檢查資料完整性');
+  world.addRun('group_tasks', { id: 'parent', state: 'completed', bot_id: lead.id, trigger_seq: source.seq });
+  world.addRun('subtask_room', { id: 'child', state: 'completed', bot_id: worker.id });
+  const reply = world.addMessage('subtask_room', 'bot', '原始資料已核對');
+  await mount(page, world, 'u-a');
+
+  const queued = { ID: 'batch_qa', ParentRunID: 'parent', Succeeded: 0, Failed: 0, Cancelled: 0, Pending: 2, Ready: false,
+    Tasks: [{ ID: 't1', AssigneeBotID: worker.id, Instruction: '核對原始資料', State: 'queued', ChildRunID: '', ResultMessageID: '', ErrorCode: '' },
+      { ID: 't2', AssigneeBotID: worker.id, Instruction: '核對缺漏欄位', State: 'queued', ChildRunID: '', ResultMessageID: '', ErrorCode: '' }] };
+  const posted: unknown[] = [];
+  await page.route('**/api/v1/group-rooms/group_tasks/runs/parent/task-batches', async (route) => {
+    posted.push(route.request().postDataJSON());
+    if (posted.length === 1) return route.fulfill({ status: 500, json: errorBody('internal') });
+    await route.fulfill({ json: queued });
+  });
+  await page.route('**/api/v1/group-rooms/group_tasks/task-batches/batch_qa', (route) => route.fulfill({ json: {
+    ...queued, Succeeded: 1, Failed: 1, Pending: 0, Ready: true,
+    Tasks: [{ ...queued.Tasks[0], State: 'completed', ChildRunID: 'child', ResultMessageID: reply.id },
+      { ...queued.Tasks[1], State: 'failed', ErrorCode: 'sandbox_unavailable' }],
+  } }));
+
+  await page.goto('/rooms/group_tasks');
+  await page.getByText('子任務批次', { exact: true }).click();
+  await page.getByLabel('來源執行').selectOption('parent');
+  await page.getByLabel('指派給').selectOption(worker.id ?? '');
+  await page.getByLabel('任務指示').fill('核對原始資料');
+  await page.getByRole('button', { name: '加入任務' }).click();
+  const second = page.getByRole('group', { name: '任務 2' });
+  await second.getByLabel('指派給').selectOption(worker.id ?? '');
+  await second.getByLabel('任務指示').fill('核對缺漏欄位');
+  await page.getByRole('button', { name: '派發批次' }).click();
+  await expect(page.getByRole('alert')).toContainText('伺服器發生錯誤');
+  await page.getByRole('button', { name: '派發批次' }).click();
+  await expect(page.getByRole('region', { name: '批次結果' })).toContainText('待處理 2');
+  expect(posted[0]).toEqual(posted[1]);
+  expect(posted[0]).toMatchObject({ tasks: [
+    { assignee_bot_id: worker.id, instruction: '核對原始資料' },
+    { assignee_bot_id: worker.id, instruction: '核對缺漏欄位' },
+  ] });
+
+  await page.reload();
+  await page.getByText('子任務批次', { exact: true }).click();
+  await page.getByLabel('查詢批次編號').fill('batch_qa');
+  await page.getByRole('button', { name: '查詢或更新批次' }).click();
+  await expect(page.getByRole('region', { name: '批次結果' })).toContainText('成功 1 · 失敗 1');
+  await expect(page.getByText('錯誤代碼：sandbox_unavailable')).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+  await page.getByRole('button', { name: '開啟子任務回覆' }).click();
+  await expect(page).toHaveURL(/subtask_room$/);
+  await expect(page.getByRole('log')).toContainText('原始資料已核對');
 });
