@@ -326,16 +326,20 @@ func (s *workerServer) shutdown() {
 }
 
 type workerConn struct {
-	server  *workerServer
-	conn    *net.UnixConn
-	writeMu sync.Mutex
-	mu      sync.Mutex
-	closed  bool
-	login   *workerLogin
+	ctx      context.Context
+	cancel   context.CancelFunc
+	authBusy sync.Mutex
+	server   *workerServer
+	conn     *net.UnixConn
+	writeMu  sync.Mutex
+	mu       sync.Mutex
+	closed   bool
+	login    *workerLogin
 }
 
 func newWorkerConn(server *workerServer, conn *net.UnixConn) *workerConn {
-	return &workerConn{server: server, conn: conn}
+	ctx, cancel := context.WithCancel(server.ctx)
+	return &workerConn{server: server, conn: conn, ctx: ctx, cancel: cancel}
 }
 
 func (c *workerConn) close() {
@@ -346,6 +350,7 @@ func (c *workerConn) close() {
 	}
 	c.closed = true
 	c.mu.Unlock()
+	c.cancel()
 	_ = c.conn.Close()
 }
 

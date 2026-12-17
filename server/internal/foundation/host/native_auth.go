@@ -102,18 +102,32 @@ func (s *workerServer) handleAuthStatus(wc *workerConn, req rpc.Request) {
 		_ = wc.writeError(req.ID, invalidRequest("errors.invalid_request"))
 		return
 	}
-	if err := s.bindUser(p.UserID); err != nil {
-		_ = wc.writeError(req.ID, err)
+	// A request cannot establish its own authority. appUserID may have been
+	// learned from a prior RPC; only the immutable startup identity is trusted.
+	if s.self.UserID == "" || s.self.UserID != p.UserID || s.userID() != p.UserID ||
+		!strings.HasPrefix(p.UserID, "usr_") || !safePathComponent(p.UserID) || s.self.UID == s.serviceUID {
+		_ = wc.writeError(req.ID, workerUnavailable("errors.invalid_worker_identity"))
 		return
 	}
-	if s.self.UID == s.serviceUID {
+	if !wc.authBusy.TryLock() {
 		_ = wc.writeResponse(req.ID, authStatus(ClaudeUnverified))
 		return
 	}
-	ctx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
-	defer cancel()
-	state := s.rt.authProbe(ctx, s.self, s.claudeBin)
-	_ = wc.writeResponse(req.ID, authStatus(state))
+	// Leave handleConn as the sole reader. EOF cancels this connection only.
+	s.wg.Add(1)
+	go func(id string) {
+		defer s.wg.Done()
+		ctx, cancel := context.WithTimeout(wc.ctx, 5*time.Second)
+		defer cancel()
+		state := s.rt.authProbe(ctx, s.self, s.claudeBin)
+		if ctx.Err() != nil {
+			state = ClaudeUnverified
+		}
+		wc.authBusy.Unlock()
+		if wc.ctx.Err() == nil {
+			_ = wc.writeResponse(id, authStatus(state))
+		}
+	}(req.ID)
 }
 
 func probeClaudeAuth(ctx context.Context, self WorkerIdentity, bin string) ClaudeAuthState {
@@ -127,30 +141,57 @@ func probeClaudeAuth(ctx context.Context, self WorkerIdentity, bin string) Claud
 			return ClaudeUnverified
 		}
 	}
-	cmd := exec.CommandContext(ctx, bin, "auth", "status")
+	cmd := exec.Command(bin, "auth", "status")
 	cmd.Env = buildClaudeEnv(self, nil)
 	cmd.Dir = self.Home
-	cmd.WaitDelay = 250 * time.Millisecond
-	// No PTY or stdin. Stderr goes to the null device. Parse the bounded stream
-	// inside the worker without retaining command output or forwarding errors.
-	input, output := io.Pipe()
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// An explicit pipe lets Wait reap the leader independently of descendants
+	// that inherit stdout. Keep the engine event reader out of this path.
+	input, output, err := os.Pipe()
+	if err != nil {
+		return ClaudeUnverified
+	}
+	defer input.Close()
 	cmd.Stdout = output
-	result := make(chan ClaudeAuthState, 1)
-	go func() {
-		defer input.Close()
-		result <- parseNativeStatus(input, config)
-	}()
-	err := cmd.Run()
+	err = cmd.Start()
 	output.Close()
-	state := <-result
+	if err != nil {
+		return ClaudeUnverified
+	}
+	proc := &osProcess{cmd: cmd, pgid: cmd.Process.Pid, reaped: make(chan struct{}), cancelCh: make(chan struct{})}
+	proc.started, _ = processStartIdentity(proc.pgid)
+	go proc.reap()
+	result := make(chan ClaudeAuthState, 1)
+	go func() { result <- parseNativeStatus(input, config) }()
+	select {
+	case <-ctx.Done():
+		if err := proc.stopWithGrace(250*time.Millisecond, time.Second); err != nil {
+			// Process start metadata can be unavailable. Never bypass the group
+			// identity check; the direct child handle is still owned by us.
+			_ = cmd.Process.Kill()
+		}
+		return ClaudeUnverified
+	case <-proc.reaped:
+	}
+	// A successful status invocation must not leave a process group behind.
+	if !waitProcessGroupGone(proc.pgid, time.Now()) {
+		_ = proc.stopWithGrace(250*time.Millisecond, time.Second)
+		return ClaudeUnverified
+	}
+	var state ClaudeAuthState
+	select {
+	case <-ctx.Done():
+		return ClaudeUnverified
+	case state = <-result:
+	}
 	if ctx.Err() != nil {
 		return ClaudeUnverified
 	}
-	if err == nil && state == ClaudeLoggedIn {
+	if proc.waitErr == nil && state == ClaudeLoggedIn {
 		return state
 	}
 	var exit *exec.ExitError
-	if errors.As(err, &exit) && exit.ExitCode() == 1 && state == ClaudeLoggedOut {
+	if errors.As(proc.waitErr, &exit) && exit.ExitCode() == 1 && state == ClaudeLoggedOut {
 		return state
 	}
 	return ClaudeUnverified
