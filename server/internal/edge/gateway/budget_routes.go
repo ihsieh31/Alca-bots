@@ -72,7 +72,7 @@ func writeBudgetError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, governance.ErrInvalidBudget):
 		WriteError(w, &protocol.Error{Code: "invalid_request"})
-	case errors.Is(err, governance.ErrBudgetUnknown):
+	case errors.Is(err, governance.ErrBudgetUnknown), errors.Is(err, governance.ErrPriceUnknown):
 		WriteError(w, &protocol.Error{Code: "not_found"})
 	case errors.Is(err, governance.ErrBudgetConflict), errors.Is(err, governance.ErrBudgetOverflow):
 		writeProtocolError(w, http.StatusConflict, &protocol.Error{Code: "budget_conflict"})

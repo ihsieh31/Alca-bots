@@ -174,6 +174,10 @@ func Assemble(ctx context.Context, cfg Config, deps Dependencies) (*App, error) 
 		return nil, fmt.Errorf("alcad: 註冊 identity 路由: %w", err)
 	}
 	if cfg.BudgetAdminPreview {
+		if err := gateway.RegisterDraftRates(handler, governance.NewPriceCatalog(db)); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("alcad: 註冊預估費率路由: %w", err)
+		}
 		if err := gateway.RegisterBudgetAdministration(handler, governance.NewBudgetLedger(db)); err != nil {
 			_ = db.Close()
 			return nil, fmt.Errorf("alcad: 註冊預算預覽路由: %w", err)
