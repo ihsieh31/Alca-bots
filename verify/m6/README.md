@@ -1,18 +1,28 @@
 # M6 離線備份與復原演練
 
-使用 Python 3.11+（Unix、sqlite3）。以非 root 帳號在私有、受信任且加密的本機磁碟操作。備份含私人資料、登入資訊與 vault 密文，工具本身不加密。請使用獨立空目錄，與來源分開。先停止檔案寫入並取得有權讀取的離線副本。資料庫可以開著，但要暫停跨資料庫與檔案的操作，兩者沒有共同交易。
+唯一實作是 Go 的 [control/recovery](../../server/internal/edge/control/recovery) 與 [store](../../server/internal/foundation/store/snapshot.go)。使用專案指定的 Go，在 Linux 或 macOS 以非 root 帳號操作。Python 只用於 CLI 整合測試。未接入 M1 的 alcad、control socket 或排程。
+
+## 操作
+
+選用受信任且加密的本機磁碟，備份庫必須由操作者獨佔，與資料來源分開，兩者都使用沒有符號連結的實際絕對路徑。所有上層目錄也須受信任。資料包含私人檔案、登入資訊與 vault 密文，工具本身不加密。先停止其他寫入者，確保沒有成員或程序能修改來源樹和備份庫。資料庫可保持開啟，跨檔案與資料庫沒有共同交易。禁止直接對可被其他帳號變更的家目錄執行。
 
 ```sh
-cd verify/m6
-python3 -B -m unittest -v
-python3 recovery.py /private/path/archive create /private/path/AlcaData
-python3 recovery.py /private/path/archive list
-python3 recovery.py /private/path/archive verify ID SHA256
-python3 recovery.py /private/path/archive restore ID SHA256 /private/path/new-data
+cd server
+go build -o ./alca-recovery ./cmd/alca-recovery
+mkdir -m 700 /private/path/archive
+./alca-recovery /private/path/archive create /private/path/AlcaData
+./alca-recovery /private/path/archive list
+./alca-recovery /private/path/archive verify ID SHA256
+./alca-recovery /private/path/archive restore ID SHA256
 ```
 
-將 create 輸出的 UTC ID 與 SHA256 另存於可信位置，再代入最後兩行。摘要驗證清單與每個檔案，不能用同一份不可信備份重新計算摘要。verify 需要可放整份資料的私有暫存空間（可指定 TMPDIR）。restore 的上層目錄須由操作者獨佔，目標不可存在。
+將 create 輸出的 UTC ID 與 SHA256 另存於可信位置，再代入最後兩行。摘要只能驗證與原始收據相符，不能用不可信備份自行重算收據。list 僅列候選 ID。verify 與 create 會在備份庫內暫時重建一整份資料並驗證，請預留足夠空間。restore 在同一備份庫以不可覆寫的原子改名發布 restored-ID，任何既有目標都會令操作失敗。檔案系統須支援硬連結、目錄鎖與排他改名。沒有斷電耐久性保證。
 
-- 每份含 db/alca.sqlite、homes 及存在的 browser、vault、runs。排除暫存、socket、備份與主機設定。遇到符號連結、硬連結或特殊檔案會中止。使用 SQLite online backup、integrity_check 與 foreign_key_check。
-- 每次完整讀取，未變動的內容以硬連結重用前一份已核對的資料。每份可獨立複製，請勿就地編輯。成功發布後只保留最近七份。共用磁碟區損壞可能影響多份，應另存異地副本。
-- 還原只供驗證，目錄 0700，檔案 0600 並保留擁有者執行位元。未重建 UID、ACL、延伸屬性、金鑰、服務或主機設定。禁止直接切入正式環境。03:30 排程、control、異機啟動與 Mac App 仍待主機驗收。
+## 格式與限制
+
+- 快照目錄含空的 .alca-recovery 標記、UTF-8 manifest.json（上限 64 MiB）與以小寫 SHA256 命名的內容。收據摘要涵蓋原始清單位元組。清單為 `[id, {path: null | [sha256, owner_mode]}]`，null 表目錄。拒絕重複鍵、絕對路徑、向上跳脫和非允許的頂層目錄。ID 格式為 UTC 年月日、T、時分秒與六位微秒、Z。
+- 每份含 db/alca.sqlite、homes 及存在的 browser、vault、runs。排除暫存、socket、備份與主機設定。來源樹遇到符號連結、硬連結或特殊檔案會中止。使用 SQLite online backup、integrity_check 與 foreign_key_check。
+- 每次完整讀取，未變動的內容以硬連結重用前一份已核對的資料。每份可獨立複製，請勿就地編輯。成功發布後保留最近七份，若清理失敗仍輸出已發布收據並回報錯誤。共用磁碟區損壞可能影響多份。還原目錄不參與清理。
+- 還原只供驗證，目錄 0700，檔案 0600 並保留擁有者執行位元（受 umask 限制）。未重建 UID、ACL、延伸屬性、金鑰、服務或主機設定。禁止直接切入正式環境。03:30 排程、control 整合、異機啟動與 Mac App 仍待主機驗收。
+
+在 repo 根目錄執行 `go -C server test ./internal/foundation/store ./internal/edge/control/...` 和 `python3 -B -m unittest discover -s verify/m6 -v`。後者建置並執行真實 CLI，只建立暫時測試資料。
