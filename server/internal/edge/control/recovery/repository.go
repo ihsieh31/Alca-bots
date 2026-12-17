@@ -299,6 +299,9 @@ func (r *Repository) Now(ctx context.Context, data string) (Receipt, error) {
 	if _, err = r.materialize(ctx, stage, ref, false); err != nil {
 		return zero, err
 	}
+	if err = ctx.Err(); err != nil {
+		return zero, err
+	}
 	if err = publishNew(stage, filepath.Join(r.dir, id)); err != nil {
 		return zero, err
 	}

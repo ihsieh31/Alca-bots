@@ -42,3 +42,7 @@ config.get / config.set                                                alca.toml
 ### M6 離線復原演練（未接入 M1）
 
 [演練工具](../../verify/m6/README.md) 以 SQLite online backup API 取得資料庫、以內容雜湊重用未變更的檔案，保留最近七份。還原必須提供另存的清單摘要，只能輸出到全新目錄。這是可攜資料驗證，尚未接上 control、排程、帳號與 ACL 重建或服務切換。
+
+### M6 管理員離線入口（僅 alca_m6 建置）
+
+獨立的 alca-maintenance 只提供 backup 與 verify。它使用目前程序的真實 OS 群組及既有 isAdminPeer 判斷，admin 群組不存在、root、setuid/setgid 或無管理權限都拒絕。來源與備份庫只允許使用操作者指定的私有演練目錄內固定路徑，實際格式見 [演練工具](../../verify/m6/README.md)。不連線執行中的 alcad，不開啟控制服務，不改 M1 RPC。
