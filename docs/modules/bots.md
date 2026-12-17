@@ -41,6 +41,11 @@ CheckDelegation(ctx, fromBotID, toBotID) error   // 能不能把任務分派給�
 - 模型與引擎偏好只是偏好；實際用哪個引擎由 engine 的 `Plan` 決定。
 - **分派資格**：`CheckDelegation` 在下列條件都成立時通過，否則回傳帶代碼的錯誤（例如 `delegate_other_owner`），讓 bot 知道下一步：兩個 bot 屬於同一個擁有者、都沒有封存、來源 bot 的 `tools_json` 有 `delegate`、目標不是來源自己。分派深度由 orchestrator 依 tasks 表計算。
 
+### M2 目錄的領域介面
+`Registry` 共用原本的 `bots_bots` 與 Files 檔案介面，不另建目錄表。持有 `bot.manage` 的本人建立或編輯專職 bot，完成 Files 初始化才提交可見的資料列。名稱在同一擁有者的活動 bot 之間以 Unicode 大小寫折疊比對，供房間的 @ 名稱解析用。封存留下歷史及檔案，但不再列入活動目錄或分派；主 bot 仍保留。
+
+分派端先從執行取得可信的擁有者，再呼叫 `CheckDelegation(ctx, ownerID, fromID, toID)`。目錄在單次查詢確認兩個 bot 都屬於該擁有者且仍活動，並檢查來源的 `delegate` 群組。事件在提交後才送出，作為重新讀取目錄的提示，由 M2 組裝層接入階段允許的 publisher。
+
 ## 擴充點
 - 之後的主動式主 bot：在 bots 加上「主動設定」欄位（關注的訊號、可自行執行的範圍），由 proactive 模組讀取。
 - bot 範本：預先定義好的專職 bot（研究員、工程師），建立時套用。

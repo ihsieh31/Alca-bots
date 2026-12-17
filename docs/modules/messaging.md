@@ -61,7 +61,16 @@ LastMessages(ctx, ownerID string, roomIDs []string) (map[string]RoomLastMessage,
 
 **@ 解析**：`Post` 時解析 `@名稱`，比對房間內的 bot 成員，結果存進 `mentions_json`（bot id 陣列）。
 
+解析只使用該房間的活動 bot 目錄；兩個名稱共用前綴時以完整長名稱為準。將解出的 ID 依出現順序去重後保存，改名不會改掉歷史路由。分派時再次檢查 ID 仍為房間成員且活動；已移除的明確 @ 不改派給負責 bot。群組 bot 的回覆不觸發自己。
+
 **負責 bot**：每個 group 房間有 `lead_bot_id`（預設是主 bot）。
+
+### M2 群組的領域入口
+`Groups.Create` 在同一筆 Messaging 交易建立房間、唯一的真人擁有者及 bot 名單；`SetMembers` 在同一筆交易更新名單與負責 bot。本人以 `room.post` 建立與操作群組，活躍 bot 必須來自本人的 Bots 目錄。預設負責人是主 bot；更換負責人時將新 bot 一起加入名單。相同建立鍵和相同輸入回原房間，變更輸入回衝突。
+
+`Groups.Post` 與給受信任 run 收尾端的 `Groups.PostFinal` 沿用既有序號、去重與版本規則，在寫入訊息的交易解析並保存 mentions。人類的請求鍵使用獨立範圍，`run:` 由 run 最終訊息保留。M1 使用既有 `Service`，M2 組裝時才選用 `Groups.Responders`，並在排程端套用鏈長、重複觸發與預算限制。
+
+在一則訊息同時寫兩個 @ 是並行通知；像「先研究、再交工程師」的交接，先只 @ 研究員，之後由研究員已提交的最終回覆 @ 工程師，或由 Orchestrator 的分派功能表示正式依賴。Messaging 不從自然語言推斷排程依賴。
 
 ### 誰回應
 `Responders` 依房間與訊息決定要觸發哪些 bots，orchestrator 為每個回傳的 bot 建立一個執行，不自己判斷：
