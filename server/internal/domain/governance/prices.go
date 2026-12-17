@@ -100,3 +100,25 @@ func TokenCost(r TokenRates, n TokenCounts) (BudgetAmount, error) {
 	}
 	return BudgetAmount(total.Int64()), nil
 }
+
+// PriceEstimate captures one catalog read and the counts used to compute Total.
+// It is a quote input only and conveys no reservation or evidence of spend.
+type PriceEstimate struct {
+	Key    PriceKey
+	Rates  TokenRates
+	Counts TokenCounts
+	Total  BudgetAmount
+}
+
+// Estimate uses Get's owner and capability checks and never writes to the ledger.
+func (c *PriceCatalog) Estimate(ctx context.Context, by protocol.Principal, k PriceKey, counts TokenCounts) (PriceEstimate, error) {
+	rates, err := c.Get(ctx, by, k)
+	if err != nil {
+		return PriceEstimate{}, err
+	}
+	total, err := TokenCost(rates, counts)
+	if err != nil {
+		return PriceEstimate{}, err
+	}
+	return PriceEstimate{Key: k, Rates: rates, Counts: counts, Total: total}, nil
+}
