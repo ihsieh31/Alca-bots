@@ -12,6 +12,7 @@ import (
 )
 
 type BudgetAdministration interface {
+	PendingReservations(context.Context, protocol.Principal, governance.BudgetBucket, string) (governance.PendingBudgetPage, error)
 	AdminBalance(context.Context, protocol.Principal, governance.BudgetBucket) (governance.BudgetBalance, error)
 	Reconcile(context.Context, protocol.Principal, governance.BudgetBucket, string, governance.BudgetReconciliation) (protocol.Receipt, error)
 }
@@ -33,6 +34,16 @@ func RegisterBudgetAdministration(g *Gateway, b BudgetAdministration) error {
 			return
 		}
 		WriteJSON(w, http.StatusOK, map[string]governance.BudgetAmount{"settled_micros": bal.Settled, "reserved_micros": bal.Reserved})
+	}); err != nil {
+		return err
+	}
+	if err := g.Register(http.MethodGet, base+"/reservations", governance.BudgetAdminCapability, func(w http.ResponseWriter, r *http.Request, p protocol.Principal) {
+		page, err := b.PendingReservations(r.Context(), p, bucket(r), r.URL.Query().Get("after"))
+		if err != nil {
+			writeBudgetError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, page)
 	}); err != nil {
 		return err
 	}
