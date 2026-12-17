@@ -1,7 +1,7 @@
 // 同步層行為：快照進行中又收到 refresh、串流 delta 缺片與 attempt 變更。
 // 假後端只驗證 UI 流程，不是真主機證據。
 import { expect, test } from '@playwright/test';
-import { MockWorld, mount, seedTeam, waitLive } from './support/api';
+import { MockWorld, errorBody, mount, seedTeam, waitLive } from './support/api';
 
 test('testRefreshWhileSnapshotInFlight', async ({ page }) => {
   const world = new MockWorld();
@@ -73,4 +73,46 @@ test('testDeltaGapAndAttemptChange', async ({ page }) => {
   await delta('at4', 2, '半途接上');
   await expect(card).not.toContainText('半途接上');
   await expect(hint).toBeVisible();
+});
+
+test('testCommittedMessageSurvivesRefreshFailure', async ({ page }) => {
+  const world = new MockWorld();
+  seedTeam(world);
+  world.addRoom('u-a', 'r1', '持久訊息');
+  world.addMessage('r1', 'bot', '初始訊息');
+  const app = await mount(page, world, 'u-a');
+  await page.goto('/rooms/r1');
+  await waitLive(page);
+  const log = page.getByRole('log', { name: '對話內容' });
+  await expect(log.getByText('初始訊息')).toBeVisible();
+
+  world.failNext('GET', /^\/rooms\/r1\/messages$/, 500, errorBody('internal'));
+  await page.getByRole('textbox', { name: '訊息' }).fill('這則已提交');
+  await page.getByRole('button', { name: '送出', exact: true }).click();
+  const confirmed = log.locator('article[aria-label="我的訊息"]', { hasText: '這則已提交' });
+  await expect(confirmed).toHaveCount(1);
+  await expect(page.getByText('伺服器發生錯誤，請稍後再試。')).toBeVisible();
+  await expect(confirmed).toHaveCount(1);
+
+  await app.push({ type: 'refresh', resource: 'messages' });
+  await expect(page.getByText('伺服器發生錯誤，請稍後再試。')).toHaveCount(0);
+  await expect(confirmed).toHaveCount(1);
+});
+
+test('testRoomHistoryUsesExclusiveCursor', async ({ page }) => {
+  const world = new MockWorld();
+  seedTeam(world);
+  world.addRoom('u-a', 'r1', '長對話');
+  for (let i = 1; i <= 52; i++) world.addMessage('r1', 'bot', `訊息 ${i}`);
+  await mount(page, world, 'u-a');
+  await page.goto('/rooms/r1');
+  await waitLive(page);
+  const log = page.getByRole('log', { name: '對話內容' });
+  await expect(log.getByText('訊息 52', { exact: true })).toHaveCount(1);
+  await expect(log.getByText('訊息 1', { exact: true })).toHaveCount(0);
+  await log.getByRole('button', { name: '載入較早訊息' }).click();
+  await expect(log.getByText('訊息 1', { exact: true })).toHaveCount(1);
+  await expect(log.getByText('訊息 3', { exact: true })).toHaveCount(1);
+  await expect(log.getByRole('button', { name: '載入較早訊息' })).toHaveCount(0);
+  expect(world.requestsTo('GET', '/rooms/r1/messages').some((item) => item.search === '?before=3&limit=50')).toBe(true);
 });

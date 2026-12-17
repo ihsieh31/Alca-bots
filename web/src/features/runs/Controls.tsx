@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
+import { navigate } from '../../app/router';
 import type { Run } from '../../protocol/types';
 import { cancelRun, describeActionError, isStopping, resumeRun, settleStopping } from '../../sync/actions';
 import { ApiError, describeError } from '../../sync/client';
@@ -89,6 +90,11 @@ export function RunCard({ run }: { run: Run }) {
               onPress={onCancel}
             >
               停止
+            </Button>
+          ) : null}
+          {run.id ? (
+            <Button size="sm" variant="ghost" aria-label="從這個工作請求檔案" onPress={() => navigate(`/inbox?source_run_id=${encodeURIComponent(run.id ?? '')}`)}>
+              請求檔案
             </Button>
           ) : null}
           {run.resume_available && !stopping ? (

@@ -34,7 +34,12 @@ find_browser() {
   return 1
 }
 
-if ! find_browser; then
+if [[ -n "${ALCA_PW_CHROMIUM:-}" ]] && [[ ! -x "${ALCA_PW_CHROMIUM}" ]]; then
+  echo "INFO: ALCA_PW_CHROMIUM 不是可執行的 Chromium"
+  exit 2
+fi
+
+if [[ -z "${ALCA_PW_CHROMIUM:-}" ]] && ! find_browser; then
   echo "INFO: 需人工提供Playwright瀏覽器後重跑"
   exit 2
 fi

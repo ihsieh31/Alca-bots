@@ -122,7 +122,7 @@ export class MockWorld {
   }
 
   addRoom(owner: string, id: string, title: string): Room {
-    const room: Room = { id, owner_id: owner, kind: 'direct', title, workspace_version: 'wv1', last_seq: 0 };
+    const room: Room = { id, owner_id: owner, kind: 'direct', title, workspace_version: 'wv1', last_seq: 0, last_message: null, active_run: null, bot_name: '主 bot' };
     this.rooms.push(room);
     this.messages[id] = [];
     return room;
@@ -290,7 +290,17 @@ export class MockWorld {
       return ok(response);
     }
     if (method === 'GET' && path === '/rooms') {
-      return ok({ items: this.rooms.filter((room) => room.owner_id === userId).map((room) => ({ ...room })) });
+      return ok({ items: this.rooms.filter((room) => room.owner_id === userId).map((room) => {
+        const last = room.id ? this.messages[room.id]?.at(-1) : undefined;
+        const run = [...this.runs].reverse().find((item) =>
+          item.room_id === room.id && ['queued', 'starting', 'running', 'waiting_approval', 'parked'].includes(item.state),
+        );
+        return {
+          ...room,
+          last_message: last ? { id: last.id, author_kind: last.author_kind, preview: Array.from(last.text).slice(0, 140).join(''), created_at: last.created_at } : null,
+          active_run: run ? { id: run.id, status: run.state } : null,
+        };
+      }) });
     }
     if (method === 'POST' && path === '/rooms') {
       return ok(
@@ -301,7 +311,12 @@ export class MockWorld {
       const room = ownRoom(decodeURIComponent(match[1]));
       if (!room?.id) return fail(404, 'not_found');
       const roomId = room.id;
-      if (method === 'GET') return ok({ items: this.messages[roomId].map((item) => ({ ...item })) });
+      if (method === 'GET') {
+        const before = Number(query.get('before') ?? 0);
+        const limit = Math.min(Number(query.get('limit') ?? 50), 200);
+        const eligible = this.messages[roomId].filter((item) => before === 0 || item.seq < before);
+        return ok({ items: eligible.slice(-limit).map((item) => ({ ...item })) });
+      }
       if (method === 'POST') {
         const message = this.idempotent(String(input.client_id ?? ''), () =>
           this.addMessage(roomId, 'user', String(input.text ?? ''), {
@@ -316,6 +331,10 @@ export class MockWorld {
       const room = ownRoom(query.get('room_id') ?? '');
       if (!room) return fail(404, 'not_found');
       return ok({ items: this.runs.filter((run) => run.room_id === room.id).map((run) => ({ ...run })) });
+    }
+    if ((match = path.match(/^\/runs\/([^/]+)$/)) && method === 'GET') {
+      const run = ownRun(decodeURIComponent(match[1]));
+      return run ? ok({ ...run }) : fail(404, 'not_found');
     }
     if ((match = path.match(/^\/runs\/([^/]+)\/(cancel|resume)$/)) && method === 'POST') {
       const run = ownRun(decodeURIComponent(match[1]));
@@ -337,11 +356,18 @@ export class MockWorld {
         }),
       );
     }
+    if (method === 'GET' && path === '/team') {
+      return ok({ items: this.users.filter((item) => item.state === 'active').map((item) => ({ id: item.id, display_name: item.display_name })) });
+    }
     if (method === 'GET' && path === '/access-requests') {
       return ok({
         items: this.requests
           .filter((item) => item.requester_user_id === userId || item.owner_user_id === userId)
-          .map((item) => structuredClone(item)),
+          .map((item) => {
+            const view = structuredClone(item);
+            if (item.owner_user_id === userId) delete view.source_run_id;
+            return view;
+          }),
       });
     }
     if (method === 'POST' && path === '/access-requests') {
@@ -350,7 +376,9 @@ export class MockWorld {
           const created: AccessRequest = {
             id: this.nextId('ar'),
             requester_user_id: userId,
+            requester_name: me.display_name,
             owner_user_id: String(input.owner_user_id ?? ''),
+            owner_name: this.user(String(input.owner_user_id ?? ''))?.display_name ?? '',
             description: String(input.description ?? ''),
             reason: String(input.reason ?? ''),
             source_run_id: input.source_run_id ? String(input.source_run_id) : undefined,

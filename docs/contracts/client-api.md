@@ -20,6 +20,7 @@
 | 方法 | 路徑 | M1 的請求與回應 |
 |---|---|---|
 | GET | /me | 固定回 `{user,policy,min_client_version:"m1"}`。 |
+| GET | /team | 回 `{items:[{id,display_name}]}`，只列 active 成員供取檔請求選擇，不暴露帳號、角色或主機欄位。 |
 | GET | /rooms | 回 `{items:[Room]}`，只含本人房間；每筆含 `last_message`（`{id,author_kind,preview,created_at}` 或 null，preview 是純文字前 140 字）、`bot_name`、`active_run`（`{id,status}` 或 null，status 為既有 RunState），以批次查詢取得。`Workspace.Root` 不出現在任何回應。 |
 | GET | /rooms/{id}/messages | 返回可見訊息的固定 ID/seq。可用最近一頁，舊資料另讀。 |
 | GET | /runs?room_id=… | 返回 run 的狀態／目前嘗試及已提交的最終訊息 ID。可用活動 run，舊資料另讀。 |
@@ -54,6 +55,7 @@
 |---|---|---|---|---|
 | POST | /pair | 用配對碼配對，手機 Web 設定裝置 session；其他客戶端使用自己的裝置 token | — | identity |
 | GET | /me | 我的資料、角色、有效政策摘要 | 任一 | identity、governance |
+| GET | /team | 已開通成員的 ID 與顯示名稱 | 任一 active 成員 | identity |
 | GET | /devices | 我的裝置 | 任一 | identity |
 | DELETE | /devices/{id} | 撤銷我的裝置 | 任一 | identity |
 | POST | /devices/pair-code | 產生新增裝置用的配對碼 | 任一 | identity |

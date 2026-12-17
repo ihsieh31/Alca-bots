@@ -1,88 +1,17 @@
 import { signal } from '@preact/signals';
-import type { Items, Message, Room, Run } from '../../protocol/types';
-import { request } from '../../sync/client';
-import { me, messages, openRooms, runs, sessionEpoch, setRoomMessages, setRoomRuns } from '../../sync/store';
+import type { Room } from '../../protocol/types';
+import { messages } from '../../sync/store';
 
-// 對話列表要顯示最後一則訊息與執行狀態，但 Client API 的 Room 投影沒有這些欄位，
-// 所以這裡替列表中的房間補抓 messages 與 runs（最多同時 3 個請求，失敗就安靜略過）。
+// 房間摘要由 GET /rooms 一次回傳。明細只在打開房間之後查詢。
 // 已讀進度只存在這台裝置的 localStorage；伺服器有已讀 API 後改用它。
-
-const maxConcurrent = 3;
 const seenKey = 'alca.seen';
 
-let active = 0;
-const queue: Array<() => Promise<void>> = [];
-const attemptedMessages = new Map<string, number>();
-const inflightRuns = new Set<string>();
-
-function pump(): void {
-  while (active < maxConcurrent && queue.length > 0) {
-    const job = queue.shift();
-    if (!job) break;
-    active += 1;
-    void job().finally(() => {
-      active -= 1;
-      pump();
-    });
+export function roomLastMessage(room: Room): Pick<NonNullable<Room['last_message']>, 'preview' | 'author_kind' | 'created_at'> | undefined {
+  const cached = room.id ? messages.value[room.id]?.at(-1) : undefined;
+  if (cached && cached.seq >= room.last_seq) {
+    return { preview: cached.text, author_kind: cached.author_kind, created_at: cached.created_at };
   }
-}
-
-function enqueue(job: () => Promise<void>): void {
-  queue.push(job);
-  pump();
-}
-
-function lastMessage(roomId: string): Message | undefined {
-  const list = messages.peek()[roomId];
-  return list && list.length > 0 ? list[list.length - 1] : undefined;
-}
-
-export function ensureRoomSummaries(list: Room[]): void {
-  const watched = openRooms.peek();
-  for (const room of list) {
-    const roomId = room.id;
-    if (!roomId || room.last_seq <= 0 || watched.includes(roomId)) continue;
-    const known = lastMessage(roomId)?.seq ?? 0;
-    if (known >= room.last_seq || attemptedMessages.get(roomId) === room.last_seq) continue;
-    attemptedMessages.set(roomId, room.last_seq);
-    const epoch = sessionEpoch();
-    enqueue(async () => {
-      try {
-        const value = await request<Items<Message>>(`/rooms/${encodeURIComponent(roomId)}/messages`);
-        if (sessionEpoch() === epoch) setRoomMessages(roomId, value.items ?? []);
-      } catch {
-        return;
-      }
-    });
-  }
-}
-
-export function refreshRoomRuns(list: Room[]): void {
-  const watched = openRooms.peek();
-  for (const room of list) {
-    const roomId = room.id;
-    if (!roomId || room.last_seq <= 0 || watched.includes(roomId) || inflightRuns.has(roomId)) continue;
-    inflightRuns.add(roomId);
-    const epoch = sessionEpoch();
-    enqueue(async () => {
-      try {
-        const value = await request<Items<Run>>(`/runs?room_id=${encodeURIComponent(roomId)}`);
-        if (sessionEpoch() === epoch) setRoomRuns(roomId, value.items ?? []);
-      } catch {
-        return;
-      } finally {
-        inflightRuns.delete(roomId);
-      }
-    });
-  }
-}
-
-export function roomLastMessage(room: Room): Message | undefined {
-  return room.id ? messages.value[room.id]?.at(-1) : undefined;
-}
-
-export function roomRuns(room: Room): Run[] {
-  return room.id ? (runs.value[room.id] ?? []) : [];
+  return room.last_message ?? undefined;
 }
 
 function readSeen(): Record<string, number> {
@@ -131,9 +60,8 @@ export function roomIsUnread(room: Room): boolean {
   if (seen === undefined || room.last_seq <= seen) return false;
   const last = roomLastMessage(room);
   if (!last) return true;
-  if (last.seq <= seen) return false;
-  const mine = last.author_kind === 'user' && (!last.author_id || last.author_id === me.value?.user.id);
-  return !mine;
+  // M1 房間只含擁有者和主 bot；使用者訊息是本人送出。
+  return last.author_kind !== 'user';
 }
 
 export function relativeTime(value: string | undefined, now = Date.now()): string {

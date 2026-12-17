@@ -33,6 +33,12 @@ export interface User {
   disabled_at: string | null;
 }
 
+/** TeamMember is the limited directory entry visible to signed-in members. */
+export interface TeamMember {
+  id: string;
+  display_name: string;
+}
+
 export interface UserSpec {
   client_id?: string;
   name: string;

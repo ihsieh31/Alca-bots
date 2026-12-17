@@ -38,3 +38,7 @@ archcheck:
 		exit 1; \
 	fi
 	go -C spikes run github.com/ihsieh31/alca-bots/server/tools/archcheck
+
+.PHONY: bundle-m1
+bundle-m1:
+	./server/scripts/bundle-m1.sh

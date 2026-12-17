@@ -111,6 +111,7 @@ export function connectStream(onLine: (line: StreamLine) => void): () => void {
         headers: { Accept: 'application/x-ndjson' },
         signal: current.signal,
       });
+      if (stopped || current !== controller || current.signal.aborted) return;
       if (response.status === 401) {
         stop();
         handleUnauthorized();
@@ -121,6 +122,7 @@ export function connectStream(onLine: (line: StreamLine) => void): () => void {
       let buffer = '';
       for (;;) {
         const { value, done } = await reader.read();
+        if (stopped || current !== controller || current.signal.aborted) return;
         if (done) break;
         armWatchdog();
         buffer += value;

@@ -45,8 +45,13 @@ func (l *Lifecycle) recoverRun(ctx context.Context, run protocol.Run) error {
 			l.publishState(ctx, run, mustGet(l.repo, ctx, run.OwnerUserID, run.ID))
 			return nil
 		}
-		if err != nil && !errors.Is(err, ErrNotFound) {
-			return err
+		if err != nil {
+			// The Messages port belongs to another module and can return its
+			// own typed not_found error, not this repository's sentinel.
+			var boundaryErr *protocol.Error
+			if !errors.As(err, &boundaryErr) || boundaryErr.Code != ErrNotFound.Code {
+				return err
+			}
 		}
 	}
 

@@ -98,6 +98,12 @@ type User struct {
 	DisabledAt  *time.Time `json:"disabled_at"`
 }
 
+// TeamMember is the limited directory entry visible to signed-in members.
+type TeamMember struct {
+	ID          string `json:"id"`
+	DisplayName string `json:"display_name"`
+}
+
 type UserSpec struct {
 	ClientID    string `json:"client_id,omitempty"`
 	Name        string `json:"name"`
@@ -201,13 +207,13 @@ func (b Bot) MarshalJSON() ([]byte, error) {
 }
 
 type Room struct {
-	ID               string `json:"id,omitempty"`
-	OwnerID          string `json:"owner_id,omitempty"`
-	Kind             string `json:"kind"`
-	Title            string `json:"title"`
-	LeadBotID        string `json:"lead_bot_id,omitempty"`
-	WorkspaceVersion string `json:"workspace_version"`
-	LastSeq          int64  `json:"last_seq"`
+	ID               string           `json:"id,omitempty"`
+	OwnerID          string           `json:"owner_id,omitempty"`
+	Kind             string           `json:"kind"`
+	Title            string           `json:"title"`
+	LeadBotID        string           `json:"lead_bot_id,omitempty"`
+	WorkspaceVersion string           `json:"workspace_version"`
+	LastSeq          int64            `json:"last_seq"`
 	LastMessage      *RoomLastMessage `json:"last_message"`
 	BotName          string           `json:"bot_name"`
 	ActiveRun        *RoomActiveRun   `json:"active_run"`
@@ -215,10 +221,10 @@ type Room struct {
 
 // RoomLastMessage 是房間投影中的最後一則可見訊息摘要；Preview 是純文字且不超過 140 字。
 type RoomLastMessage struct {
-	ID          string    `json:"id"`
-	AuthorKind  string    `json:"author_kind"`
-	Preview     string    `json:"preview"`
-	CreatedAt   time.Time `json:"created_at"`
+	ID         string    `json:"id"`
+	AuthorKind string    `json:"author_kind"`
+	Preview    string    `json:"preview"`
+	CreatedAt  time.Time `json:"created_at"`
 }
 
 // RoomActiveRun 是房間目前的活動執行摘要；狀態使用既有 RunState 列舉。

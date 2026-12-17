@@ -10,3 +10,8 @@ web/test-results/
 coverage.out
 *.test
 # 鎖定版本的 go.sum 與 go.work.sum 必須提交，不列入忽略。
+
+# 由 Web 建置複製的嵌入產物；僅追蹤 .gitkeep。
+/server/internal/edge/gateway/static/dist/*
+!/server/internal/edge/gateway/static/dist/.gitkeep
+/dist/

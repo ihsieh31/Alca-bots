@@ -213,10 +213,10 @@ func TestOwnerCreatedOnce(t *testing.T) {
 	if other.ID != "" {
 		t.Fatalf("失敗時不應回傳使用者: %+v", other)
 	}
+	waitForEvents(t, events, 1)
 	if got := events.types(); len(got) != 1 || got[0] != bus.UserCreated {
 		t.Fatalf("user.created 應只發一次: %v", got)
 	}
-	waitForEvents(t, events, 1)
 }
 
 func TestProvisionRetrySameUID(t *testing.T) {
