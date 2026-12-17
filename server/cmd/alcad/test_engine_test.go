@@ -56,16 +56,17 @@ func (g *engineGate) close() {
 
 // testEngine 是組裝在測試內的 orchestrator.Engine 替身，不是假 CLI，也不是真引擎。
 type testEngine struct {
-	mu         sync.Mutex
-	plan       engine.EnginePlan
-	starts     []engine.RunSpec
-	run        *testEngineRun
-	startGate  *engineGate
-	doneGate   *engineGate
-	events     []protocol.AttemptEvent
-	result     engine.Result
-	stopErr    error
-	beforeDone func()
+	mu              sync.Mutex
+	plan            engine.EnginePlan
+	starts          []engine.RunSpec
+	run             *testEngineRun
+	startGate       *engineGate
+	doneGate        *engineGate
+	events          []protocol.AttemptEvent
+	result          engine.Result
+	stopErr         error
+	interruptOnStop bool
+	beforeDone      func()
 }
 
 func (e *testEngine) Plan(context.Context, protocol.Bot, protocol.User) (engine.EnginePlan, error) {
@@ -101,6 +102,9 @@ func (e *testEngine) EnsureStopped(context.Context, protocol.User, string, strin
 	defer e.mu.Unlock()
 	err := e.stopErr
 	e.stopErr = nil
+	if err == nil && e.interruptOnStop && e.run != nil {
+		return e.run.Interrupt()
+	}
 	return err
 }
 

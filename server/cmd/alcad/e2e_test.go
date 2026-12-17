@@ -570,8 +570,9 @@ func TestE2ER6CancelFinalRace(t *testing.T) {
 	defer cancel()
 	gate := &engineGate{}
 	service := &testEngine{
-		doneGate: gate,
-		events:   []protocol.AttemptEvent{{Seq: 1, Event: protocol.EngineEvent{Type: "text.delta", Text: "工作中"}}},
+		doneGate:        gate,
+		interruptOnStop: true,
+		events:          []protocol.AttemptEvent{{Seq: 1, Event: protocol.EngineEvent{Type: "text.delta", Text: "工作中"}}},
 	}
 	env := newE2EEnv(t, ctx, "r6", service)
 	env.room = env.createRoom(t, ctx, "room_r6", "R6")

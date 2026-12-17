@@ -334,7 +334,12 @@ func (l *Lifecycle) Execute(ctx context.Context, run protocol.Run) error {
 		return l.fail(ctx, started, err)
 	}
 
+	// Serialize worker startup and finalization with cancellation, but
+	// leave the lock available while the engine is running so Cancel can
+	// stop it without waiting for a result it is meant to interrupt.
+	lock.wg.Unlock()
 	finalText, result, err := l.runAttempt(ctx, current, attempt.ID, engineRun)
+	lock.wg.Lock()
 	if err != nil {
 		return l.fail(ctx, started, err)
 	}

@@ -208,14 +208,15 @@ func (c *Collaboration) createTaskBatch(ctx context.Context, owner, parent, key 
 			return err
 		}
 		var state protocol.RunState
-		err = tx.QueryRowContext(ctx, `SELECT state FROM orchestrator_runs WHERE owner_user_id=? AND id=?`, owner, parent).Scan(&state)
+		var cancellationRequested bool
+		err = tx.QueryRowContext(ctx, `SELECT state,cancel_requested FROM orchestrator_runs WHERE owner_user_id=? AND id=?`, owner, parent).Scan(&state, &cancellationRequested)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
 		if err != nil {
 			return err
 		}
-		if state != protocol.RunRunning && !(manual && state == protocol.RunCompleted) {
+		if cancellationRequested || (state != protocol.RunRunning && !(manual && state == protocol.RunCompleted)) {
 			return ErrConflict
 		}
 		if manual {
@@ -460,4 +461,27 @@ func (c *Collaboration) QueueTask(ctx context.Context, owner, id string, m proto
 		_, err = tx.ExecContext(ctx, `UPDATE orchestrator_tasks SET state='running',child_run_id=? WHERE owner_user_id=? AND id=?`, run, owner, id)
 		return err
 	})
+}
+
+// CancelInterruptedTaskChild seals a previously reaped child when its parent
+// can no longer finish. The same run row is used by Resume, so a replay cannot
+// requeue an interrupted child after this cancellation commits.
+func (c *Collaboration) CancelInterruptedTaskChild(ctx context.Context, owner, taskID, childID string) (protocol.Run, error) {
+	err := c.repo.db.Write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE orchestrator_runs
+			SET state='cancelled',winner=?,cancel_requested=1,error_code='',ended_at=?
+			WHERE owner_user_id=? AND id=? AND state='interrupted' AND winner IS NULL
+			AND EXISTS (
+				SELECT 1 FROM orchestrator_tasks t
+				JOIN orchestrator_task_batches b ON b.id=t.batch_id AND b.owner_user_id=t.owner_user_id
+				JOIN orchestrator_runs parent ON parent.id=b.parent_run_id AND parent.owner_user_id=b.owner_user_id
+				WHERE t.owner_user_id=? AND t.id=? AND t.child_run_id=?
+				  AND t.state='running' AND parent.state IN ('cancelled','failed')
+			)`, winnerCancel, nowText(), owner, childID, owner, taskID, childID)
+		return err
+	})
+	if err != nil {
+		return protocol.Run{}, err
+	}
+	return c.repo.Get(ctx, owner, childID)
 }

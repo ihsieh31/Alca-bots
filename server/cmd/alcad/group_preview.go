@@ -231,7 +231,13 @@ func (g *groupPreview) taskTick(ctx context.Context, owner string) error {
 		if err != nil {
 			return err
 		}
-		if cancel && (child.State == protocol.RunQueued || child.State == protocol.RunRunning || child.State == protocol.RunStarting || child.State == protocol.RunInterrupted) {
+		if cancel && child.State == protocol.RunInterrupted {
+			child, err = g.collaboration.CancelInterruptedTaskChild(ctx, owner, task.ID, child.ID)
+			if err != nil {
+				return err
+			}
+		}
+		if cancel && (child.State == protocol.RunQueued || child.State == protocol.RunRunning || child.State == protocol.RunStarting) {
 			child, err = g.lifecycle.Cancel(ctx, p, child.ID)
 			if err != nil {
 				return err
