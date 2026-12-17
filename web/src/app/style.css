@@ -681,6 +681,8 @@ p {
   border-top: 0.5px solid var(--border);
 }
 
+.tabbar.has-preview { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+
 .tab {
   display: flex;
   flex-direction: column;
@@ -2683,3 +2685,14 @@ button.list-item:active {
 }
 
 .room-history { display: grid; justify-items: center; gap: .4rem; padding: .5rem 0; }
+
+.collaboration-intro { margin: 0 0 1rem; color: var(--text-2); }
+.collaboration-actions { display: flex; flex-wrap: wrap; gap: .55rem; margin-bottom: 1.15rem; }
+.collaboration-list { margin-bottom: 1rem; }
+.collaboration-list .list-item { display: flex; align-items: center; gap: .75rem; }
+.collaboration-list a.list-item { text-decoration: none; color: inherit; }
+.collaboration-name { display: block; overflow-wrap: anywhere; font-weight: 600; }
+.collaboration-meta { font-size: .8rem; color: var(--text-3); }
+.collaboration-help { margin: 0; font-size: .85rem; color: var(--text-3); }
+.group-chat-guide { margin: 0 auto; width: min(100%, 52rem); padding: .35rem 1rem; color: var(--text-3); font-size: .82rem; }
+.group-author { margin: 0 0 .2rem; color: var(--text-3); font-size: .8rem; font-weight: 650; }

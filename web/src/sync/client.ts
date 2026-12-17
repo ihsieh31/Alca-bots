@@ -128,6 +128,8 @@ export function postJSON<T>(path: string, body: unknown, init: RequestInit = {})
 const errorTexts: Record<string, string> = {
   unauthorized: '登入已失效，請重新配對這台裝置。',
   forbidden: '你沒有權限執行這個動作。',
+  invalid_bot: 'Bot 資料不符合格式，請檢查名稱與專長。',
+  bot_name_taken: '你已經有同名的 bot，請換一個名字。',
   not_found: '找不到這筆資料，可能已被移除或你沒有權限查看。',
   conflict: '內容和先前送出的不同，請重新整理後再試。',
   invalid_request: '輸入的內容不正確，請檢查後再試。',

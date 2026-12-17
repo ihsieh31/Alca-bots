@@ -307,13 +307,13 @@ func statusForCode(code string) int {
 	switch code {
 	case "unauthorized":
 		return http.StatusUnauthorized
-	case "invalid_request":
+	case "invalid_request", "invalid_bot":
 		return http.StatusBadRequest
 	case "forbidden":
 		return http.StatusForbidden
 	case "not_found":
 		return http.StatusNotFound
-	case "conflict", "resume_confirmation_required":
+	case "conflict", "bot_name_taken", "resume_confirmation_required":
 		return http.StatusConflict
 	case "rate_limited":
 		return http.StatusTooManyRequests

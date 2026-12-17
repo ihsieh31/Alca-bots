@@ -94,7 +94,11 @@ func Assemble(ctx context.Context, cfg Config, deps Dependencies) (*App, error) 
 		return nil, fmt.Errorf("alcad: 開啟資料庫: %w", err)
 	}
 	app.db = db
-	if err := db.Migrate(ctx, migrationSets()); err != nil {
+	sets := migrationSets()
+	if cfg.GroupPreview {
+		sets = append(sets, orchestrator.CollaborationMigrations())
+	}
+	if err := db.Migrate(ctx, sets); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("alcad: 執行遷移: %w", err)
 	}
@@ -126,6 +130,16 @@ func Assemble(ctx context.Context, cfg Config, deps Dependencies) (*App, error) 
 	governanceService := governance.New(db, app.events.For("governance"))
 
 	messagingService := messaging.New(db, botService, library, app.events.For("messaging"))
+	if !cfg.GroupPreview {
+		containsGroups, err := messagingService.ContainsGroupRooms(ctx)
+		if err != nil || containsGroups {
+			_ = db.Close()
+			if err != nil {
+				return nil, err
+			}
+			return nil, errors.New("alcad: 此資料庫含預覽群組；請用 group_preview 啟動或選用另一個資料目錄")
+		}
+	}
 	sharingRequests := sharing.NewRequests(db, directory, lifecycleRuns, app.events.For("sharing"))
 	sharingDecisions := sharing.NewDecisions(db, sharingRequests, deliveries, app.events.For("sharing"))
 	sharingRecovery := sharing.NewRecovery(db, sharingRequests, deliveries, auditLog, app.events.For("sharing"))
@@ -157,12 +171,23 @@ func Assemble(ctx context.Context, cfg Config, deps Dependencies) (*App, error) 
 		engineService = engine.New(db, credentialService, governanceService, deps.Workers, credentialsIdentities, engine.Options{Workspaces: library})
 	}
 	repository := orchestrator.NewRepository(db)
-	lifecycle := orchestrator.NewLifecycle(repository, directory, botService, messagingService, contextBuilder, engineService, governanceService, app.events.For("orchestrator"))
+	var schedulerMessages orchestrator.Messages = messagingService
+	var httpMessages gateway.ChatMessages = messagingService
+	var preview *groupPreview
+	if cfg.GroupPreview {
+		preview = newGroupPreview(messagingService, botService, repository)
+		schedulerMessages, httpMessages = preview, preview
+	}
+	lifecycle := orchestrator.NewLifecycle(repository, directory, botService, schedulerMessages, contextBuilder, engineService, governanceService, app.events.For("orchestrator"))
 	lifecycleRuns.set(lifecycle)
 	app.lifecycle = lifecycle
-	app.scheduler = orchestrator.NewScheduler(repository, messagingService, directory, governanceService, lifecycle, app.events.For("orchestrator"), orchestrator.SchedulerOptions{
-		GlobalLimit: cfg.GlobalLimit,
-	})
+	opts := orchestrator.SchedulerOptions{GlobalLimit: cfg.GlobalLimit}
+	var runner orchestrator.Runner = lifecycle
+	if preview != nil {
+		opts.GroupTrigger = preview.groupTrigger
+		runner = groupPreviewRunner{preview: preview, lifecycle: lifecycle, users: directory}
+	}
+	app.scheduler = orchestrator.NewScheduler(repository, schedulerMessages, directory, governanceService, runner, app.events.For("orchestrator"), opts)
 
 	handler := gateway.New(sessions, app.events.For("gateway"), gateway.Options{PublicOrigin: cfg.PublicOrigin, Static: deps.Static})
 	if err := gateway.RegisterIdentity(handler, directory, sessions, credentialService, governanceService); err != nil {
@@ -170,9 +195,15 @@ func Assemble(ctx context.Context, cfg Config, deps Dependencies) (*App, error) 
 		return nil, fmt.Errorf("alcad: 註冊 identity 路由: %w", err)
 	}
 	// 直接注入 *files.Library：CreateRoom 省略版本時以型別斷言呼叫 FreezeWorkspace。
-	if err := gateway.RegisterChat(handler, messagingService, lifecycle, botService); err != nil {
+	if err := gateway.RegisterChat(handler, httpMessages, lifecycle, botService); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("alcad: 註冊 chat 路由: %w", err)
+	}
+	if preview != nil {
+		if err := gateway.RegisterGroupPreview(handler, preview.groups, preview.registry); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("alcad: 註冊群組預覽路由: %w", err)
+		}
 	}
 	if err := gateway.RegisterSharing(handler, library, sharingRequests, sharingDecisions); err != nil {
 		_ = db.Close()

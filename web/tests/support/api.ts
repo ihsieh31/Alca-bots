@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, type Browser, type Page, type Request, type Route, type TestInfo } from '@playwright/test';
 import type {
   AccessRequest,
+  Bot,
   Credential,
   Device,
   ErrorResponse,
@@ -95,6 +96,9 @@ function pathMatches(pattern: string | RegExp, path: string): boolean {
 
 export class MockWorld {
   users: User[] = [];
+  previewEnabled = false;
+  bots: Bot[] = [];
+  groupBots = new Map<string, string[]>();
   orgPolicy: Policy = structuredClone(defaultPolicy);
   userPolicies: Record<string, Policy> = {};
   rooms: Room[] = [];
@@ -119,6 +123,13 @@ export class MockWorld {
 
   user(id: string | null): User | undefined {
     return this.users.find((item) => item.id === id);
+  }
+
+  addPreviewBot(owner: string, name: string, kind = 'worker'): Bot {
+    const bot: Bot = { id: this.nextId('bot'), owner_id: owner, name, kind, model: 'sonnet', engine_pref: 'auto',
+      credential_pref: 'claude_sub', instruction_version: 'pinned', tools: [], skills: [], created_at: now };
+    this.bots.push(bot);
+    return bot;
   }
 
   addRoom(owner: string, id: string, title: string): Room {
@@ -288,6 +299,35 @@ export class MockWorld {
     if (method === 'GET' && path === '/me') {
       const response: MeResponse = { user: me, policy: this.effectivePolicy(userId), min_client_version: 'm1' };
       return ok(response);
+    }
+    if (path === '/preview/bots' || path === '/group-rooms') {
+      if (!this.previewEnabled) return fail(404, 'not_found');
+      const ownBots = this.bots.filter((item) => item.owner_id === userId);
+      if (path === '/preview/bots' && method === 'GET') {
+        return ok({ items: ownBots });
+      }
+      if (path === '/preview/bots' && method === 'POST') {
+        const name = String(input.name ?? '').trim();
+        if (!name || name.includes('@')) return fail(400, 'invalid_bot');
+        if (ownBots.some((bot) => bot.name.toLowerCase() === name.toLowerCase())) return fail(409, 'bot_name_taken');
+        return ok(this.addPreviewBot(userId, name));
+      }
+      if (path === '/group-rooms' && method === 'POST') {
+        const lead = ownBots.find((item) => input.lead_bot_id ? item.id === input.lead_bot_id : item.kind === 'main');
+        const ids = [...new Set([lead?.id ?? '', ...(Array.isArray(input.bot_ids) ? input.bot_ids : [])])];
+        if (!lead || ids.some((id) => !ownBots.some((bot) => bot.id === id))) return fail(404, 'not_found');
+        if (!input.client_id || !String(input.title ?? '').trim()) return fail(400, 'invalid_request');
+        const room = this.idempotent(`group:${userId}:${String(input.client_id)}`, () => {
+          const result = this.addRoom(userId, this.nextId('group'), String(input.title));
+          result.kind = 'group';
+          result.lead_bot_id = lead.id;
+          result.bot_name = lead.name;
+          this.groupBots.set(result.id ?? '', ids);
+          return result;
+        });
+        return ok(room);
+      }
+      return fail(404, 'not_found');
     }
     if (method === 'GET' && path === '/rooms') {
       return ok({ items: this.rooms.filter((room) => room.owner_id === userId).map((room) => {

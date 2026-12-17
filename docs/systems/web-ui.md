@@ -88,3 +88,7 @@ web/src/
 - `npm --prefix web run test:web` 執行手機與桌面 Playwright 套件；離線 CI 已安裝另一份 Chromium 時，可設定 `ALCA_PW_CHROMIUM` 指向其執行檔。假後端驗證網頁行為，Mac 與 iPhone 實測另走 `make verify-host`。
 - 離線、重連、樂觀送出有端到端測試（Playwright）。
 - 手機與桌面版面都有截圖測試。
+
+## M2 群組預覽
+
+在獨立資料目錄開啟 `group_preview=true` 後，已配對的成員透過受保護的 `GET /preview/bots` 取得本人的 bot 名單。「協作」頁籤只在這個請求成功時顯示；未啟用的 M1 仍沿用原本介面。預覽可新增專職 bot、指定群組負責 bot 與其他成員，接著使用既有房間送訊息。群組建立重送同一份內容時使用同一個請求 ID。群組訊息會用已載入的 bot 名單標示回覆者。「協作」頁不表示後期的 bot 編輯、分派管理與真機流程已驗證；手機及桌面測試使用假後端。

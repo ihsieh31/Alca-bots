@@ -138,8 +138,15 @@ func messageByID(ctx context.Context, q rowQuerier, ownerID, roomID, messageID s
 	))
 }
 
+// mentionResolver is installed by the M2 group entry point only.
+type mentionResolver func(context.Context, *sql.Tx, protocol.Room, string, string) ([]string, error)
+
 // Post 寫入使用者訊息；同 client_id 重送比對原始 text 與可選 workspace_version。
 func (s *Service) Post(ctx context.Context, p protocol.Principal, roomID string, msg protocol.NewMessage) (protocol.Message, error) {
+	return s.post(ctx, p, roomID, msg, nil)
+}
+
+func (s *Service) post(ctx context.Context, p protocol.Principal, roomID string, msg protocol.NewMessage, resolve mentionResolver) (protocol.Message, error) {
 	if strings.TrimSpace(p.UserID) == "" || strings.TrimSpace(roomID) == "" {
 		return protocol.Message{}, fmt.Errorf("%w: 缺少使用者或房間", ErrInvalidRequest)
 	}
@@ -164,11 +171,13 @@ func (s *Service) Post(ctx context.Context, p protocol.Principal, roomID string,
 		return protocol.Message{}, fmt.Errorf("messaging: 查詢訊息: %w", err)
 	}
 
-	if _, err := roomByID(ctx, s.db.Read(ctx), p.UserID, roomID); err != nil {
+	if room, err := roomByID(ctx, s.db.Read(ctx), p.UserID, roomID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return protocol.Message{}, ErrNotFound
 		}
 		return protocol.Message{}, fmt.Errorf("messaging: 查詢房間: %w", err)
+	} else if room.Kind == "group" && resolve == nil {
+		return protocol.Message{}, ErrNotFound
 	}
 
 	resolvedVersion := ""
@@ -178,14 +187,13 @@ func (s *Service) Post(ctx context.Context, p protocol.Principal, roomID string,
 			return protocol.Message{}, err
 		}
 	}
-	mentions := s.mentionsForText(ctx, p.UserID, msg.Text)
+	var mentions []string
+	if resolve == nil {
+		mentions = s.mentionsForText(ctx, p.UserID, msg.Text)
+	}
 	bodyJSON, err := json.Marshal(messageBody{Text: msg.Text})
 	if err != nil {
 		return protocol.Message{}, fmt.Errorf("messaging: 序列化訊息內容: %w", err)
-	}
-	mentionsJSON, err := json.Marshal(mentions)
-	if err != nil {
-		return protocol.Message{}, fmt.Errorf("messaging: 序列化 mentions: %w", err)
 	}
 	messageID, err := protocol.NewID("msg")
 	if err != nil {
@@ -211,6 +219,19 @@ func (s *Service) Post(ctx context.Context, p protocol.Principal, roomID string,
 		}
 		if err != nil {
 			return fmt.Errorf("messaging: 查詢房間: %w", err)
+		}
+		if resolve != nil {
+			mentions, err = resolve(ctx, tx, room, "", msg.Text)
+			if err != nil {
+				return err
+			}
+		}
+		if mentions == nil {
+			mentions = []string{}
+		}
+		mentionsJSON, err := json.Marshal(mentions)
+		if err != nil {
+			return fmt.Errorf("messaging: 序列化 mentions: %w", err)
 		}
 		targetVersion := room.WorkspaceVersion
 		if msg.WorkspaceVersion != "" {
@@ -371,14 +392,6 @@ func (s *Service) Responders(ctx context.Context, ownerID, roomID, messageID str
 			return []string{}, nil
 		}
 		return []string{room.LeadBotID}, nil
-	case "group":
-		if len(message.Mentions) > 0 {
-			return append([]string(nil), message.Mentions...), nil
-		}
-		if room.LeadBotID == "" {
-			return []string{}, nil
-		}
-		return []string{room.LeadBotID}, nil
 	default:
 		return []string{}, nil
 	}
@@ -386,6 +399,10 @@ func (s *Service) Responders(ctx context.Context, ownerID, roomID, messageID str
 
 // PostFinal 以固定鍵 run:<id>:final 寫入 bot 最終回覆；同鍵同內容重送回原訊息。
 func (s *Service) PostFinal(ctx context.Context, ownerID, roomID, runID, botID, text string) (protocol.Message, error) {
+	return s.postFinal(ctx, ownerID, roomID, runID, botID, text, nil)
+}
+
+func (s *Service) postFinal(ctx context.Context, ownerID, roomID, runID, botID, text string, resolve mentionResolver) (protocol.Message, error) {
 	if strings.TrimSpace(ownerID) == "" || strings.TrimSpace(roomID) == "" || strings.TrimSpace(runID) == "" || strings.TrimSpace(botID) == "" {
 		return protocol.Message{}, fmt.Errorf("%w: 缺少最終回覆必要欄位", ErrInvalidRequest)
 	}
@@ -432,6 +449,23 @@ func (s *Service) PostFinal(ctx context.Context, ownerID, roomID, runID, botID, 
 		if err != nil {
 			return fmt.Errorf("messaging: 查詢房間: %w", err)
 		}
+		if room.Kind == "group" && resolve == nil {
+			return ErrNotFound
+		}
+		mentions := []string{}
+		if resolve != nil {
+			mentions, err = resolve(ctx, tx, room, botID, text)
+			if err != nil {
+				return err
+			}
+		}
+		if mentions == nil {
+			mentions = []string{}
+		}
+		mentionsJSON, err := json.Marshal(mentions)
+		if err != nil {
+			return fmt.Errorf("messaging: 序列化 mentions: %w", err)
+		}
 		seq := room.LastSeq + 1
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE messaging_rooms SET last_seq = ? WHERE owner_id = ? AND id = ? AND archived_at IS NULL`,
@@ -441,8 +475,8 @@ func (s *Service) PostFinal(ctx context.Context, ownerID, roomID, runID, botID, 
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO messaging_messages(id, owner_user_id, room_id, seq, client_id, author_kind, author_id, kind, body_json, mentions_json, run_id, chain_id, workspace_version, request_hash, created_at, edited_at)
-			VALUES(?, ?, ?, ?, ?, 'bot', ?, 'text', ?, '[]', ?, NULL, ?, ?, ?, NULL)`,
-			messageID, ownerID, roomID, seq, clientID, botID, string(bodyJSON), runID, room.WorkspaceVersion, requestHash, now.Format(time.RFC3339),
+			VALUES(?, ?, ?, ?, ?, 'bot', ?, 'text', ?, ?, ?, NULL, ?, ?, ?, NULL)`,
+			messageID, ownerID, roomID, seq, clientID, botID, string(bodyJSON), string(mentionsJSON), runID, room.WorkspaceVersion, requestHash, now.Format(time.RFC3339),
 		); err != nil {
 			return fmt.Errorf("messaging: 寫入最終回覆: %w", err)
 		}
@@ -455,7 +489,7 @@ func (s *Service) PostFinal(ctx context.Context, ownerID, roomID, runID, botID, 
 			AuthorID:         botID,
 			Kind:             "text",
 			Text:             text,
-			Mentions:         []string{},
+			Mentions:         mentions,
 			RunID:            runID,
 			WorkspaceVersion: room.WorkspaceVersion,
 			Seq:              seq,
