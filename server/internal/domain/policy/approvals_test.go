@@ -49,13 +49,16 @@ func openAt(t *testing.T, path string) (*Approvals, *store.DB) {
 }
 
 func testAction() Action {
-	return Action{RunID: "run-a", ActionID: "action-a", Kind: "record.note",
-		Fingerprint: Fingerprint("record.note", []byte("synthetic fixture"))}
+	a, err := ReviewedAction("run-a", "action-a", "preview:fixture")
+	if err != nil {
+		panic(err)
+	}
+	return a
 }
 
 func request(t *testing.T, s *Approvals, action Action) Approval {
 	t.Helper()
-	result, err := s.Request(context.Background(), relay, action, "Save this fixture note")
+	result, err := s.RequestReviewed(context.Background(), relay, action, "preview:fixture", "Save this fixture note")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,5 +230,49 @@ func TestUncertainDispatchSurvivesRestartWithoutReauthorization(t *testing.T) {
 	got, err = s.Claim(ctx, relay, r.ID, a, "one")
 	if err != nil || got.First || got.Approval.State != Unknown {
 		t.Fatalf("unknown reauthorized: %+v %v", got, err)
+	}
+}
+
+func TestMissingOrAlteredReviewScopeFailsClosed(t *testing.T) {
+	ctx := context.Background()
+	s, db, path := setup(t)
+	action := testAction()
+	legacy, err := s.Request(ctx, relay, action, "legacy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Decide(ctx, alice, legacy.ID, action.Fingerprint, Approved); !errors.Is(err, ErrConflict) {
+		t.Fatalf("legacy approve: %v", err)
+	}
+	if _, err := s.Decide(ctx, alice, legacy.ID, action.Fingerprint, Denied); err != nil {
+		t.Fatalf("legacy deny: %v", err)
+	}
+
+	action, err = ReviewedAction("run-a", "action-b", "preview:fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrong, err := ReviewedAction("run-a", "action-b", "preview:other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RequestReviewed(ctx, relay, action, "preview:other", "mismatch"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("mismatched scope accepted: %v", err)
+	}
+	r := request(t, s, action)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, _ = openAt(t, path)
+	r, err = s.Get(ctx, alice, r.ID)
+	if err != nil || r.ReviewScope() == nil || r.ReviewScope().Destination != "preview:fixture" {
+		t.Fatalf("scope after reopen: %+v %v", r, err)
+	}
+	if _, err := s.Decide(ctx, alice, r.ID, wrong.Fingerprint, Approved); !errors.Is(err, ErrConflict) {
+		t.Fatalf("changed digest: %v", err)
+	}
+	confirm(t, s, r)
+	if _, err := s.Claim(ctx, relay, r.ID, wrong, "claim"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("changed claim scope: %v", err)
 	}
 }

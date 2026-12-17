@@ -65,13 +65,14 @@ type Action struct {
 }
 
 type Approval struct {
-	ID        string
-	UserID    string
-	Action    Action
-	Summary   string
-	State     State
-	CreatedAt time.Time
-	ExpiresAt time.Time
+	ReviewDestination string `json:"-"`
+	ID                string
+	UserID            string
+	Action            Action
+	Summary           string
+	State             State
+	CreatedAt         time.Time
+	ExpiresAt         time.Time
 }
 
 type ClaimResult struct {
@@ -105,6 +106,10 @@ func Fingerprint(kind string, normalized []byte) string {
 
 // Request is idempotent for the same owner, run, action, digest, and safe summary.
 func (s *Approvals) Request(ctx context.Context, actor protocol.Principal, action Action, summary string) (Approval, error) {
+	return s.request(ctx, actor, action, summary, "")
+}
+
+func (s *Approvals) request(ctx context.Context, actor protocol.Principal, action Action, summary, destination string) (Approval, error) {
 	if err := s.authorizeRun(ctx, actor, RequestCapability, action.RunID); err != nil {
 		return Approval{}, err
 	}
@@ -117,7 +122,7 @@ func (s *Approvals) Request(ctx context.Context, actor protocol.Principal, actio
 		row, err := scan(tx.QueryRowContext(ctx, approvalSelect+
 			" WHERE user_id = ? AND run_id = ? AND action_id = ?", actor.UserID, action.RunID, action.ActionID))
 		if err == nil {
-			if row.Action != action || row.Summary != summary {
+			if row.Action != action || row.Summary != summary || row.ReviewDestination != destination {
 				return ErrConflict
 			}
 			if row.expire(now) {
@@ -137,14 +142,14 @@ func (s *Approvals) Request(ctx context.Context, actor protocol.Principal, actio
 		}
 		expires := now.Add(requestWindow)
 		_, err = tx.ExecContext(ctx, `INSERT INTO policy_approvals
-			(id,user_id,run_id,action_id,kind,fingerprint,summary,state,created_at_ms,expires_at_ms)
-			VALUES(?,?,?,?,?,?,?,?,?,?)`,
+			(id,user_id,run_id,action_id,kind,fingerprint,summary,state,created_at_ms,expires_at_ms,review_destination)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
 			id, actor.UserID, action.RunID, action.ActionID, action.Kind, action.Fingerprint,
-			summary, Pending, now.UnixMilli(), expires.UnixMilli())
+			summary, Pending, now.UnixMilli(), expires.UnixMilli(), destination)
 		if err != nil {
 			return err
 		}
-		output = Approval{ID: id, UserID: actor.UserID, Action: action, Summary: summary, State: Pending, CreatedAt: now, ExpiresAt: expires}
+		output = Approval{ReviewDestination: destination, ID: id, UserID: actor.UserID, Action: action, Summary: summary, State: Pending, CreatedAt: now, ExpiresAt: expires}
 		return receipt(ctx, tx, output, now)
 	})
 	if err != nil {
@@ -192,7 +197,7 @@ func (s *Approvals) Decide(ctx context.Context, actor protocol.Principal, id, fi
 		return Approval{}, ErrInvalid
 	}
 	return s.change(ctx, actor.UserID, id, func(r *record, now time.Time) error {
-		if r.Action.Fingerprint != fingerprint {
+		if r.Action.Fingerprint != fingerprint || (decision == Approved && r.ReviewScope() == nil) {
 			return ErrConflict
 		}
 		if r.State == decision && r.device == actor.DeviceID {
@@ -229,6 +234,9 @@ func (s *Approvals) Claim(ctx context.Context, actor protocol.Principal, id stri
 		}
 		switch r.State {
 		case Approved:
+			if r.ReviewScope() == nil {
+				return ErrConflict
+			}
 			r.State = Claimed
 			r.claimKey = key
 			first = true
@@ -302,13 +310,13 @@ func (r *record) expire(now time.Time) bool {
 }
 
 const approvalSelect = `SELECT id,user_id,run_id,action_id,kind,fingerprint,summary,state,
-	created_at_ms,expires_at_ms,decided_by_device,claim_key FROM policy_approvals`
+	created_at_ms,expires_at_ms,decided_by_device,claim_key,review_destination FROM policy_approvals`
 
 func scan(row interface{ Scan(...any) error }) (record, error) {
 	var r record
 	var created, expires int64
 	err := row.Scan(&r.ID, &r.UserID, &r.Action.RunID, &r.Action.ActionID, &r.Action.Kind,
-		&r.Action.Fingerprint, &r.Summary, &r.State, &created, &expires, &r.device, &r.claimKey)
+		&r.Action.Fingerprint, &r.Summary, &r.State, &created, &expires, &r.device, &r.claimKey, &r.ReviewDestination)
 	r.CreatedAt, r.ExpiresAt = time.UnixMilli(created).UTC(), time.UnixMilli(expires).UTC()
 	return r, err
 }

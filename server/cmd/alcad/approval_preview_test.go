@@ -57,8 +57,11 @@ func TestOptionalActionApprovalComposition(t *testing.T) {
 			}
 			// Seed one synthetic request with a trusted caller and the real preview database.
 			seed := policy.NewApprovals(app.db, syntheticApprovalRun(owner.ID))
-			action := policy.Action{RunID: "synthetic-run", ActionID: "test-action", Kind: "record.note", Fingerprint: policy.Fingerprint("record.note", []byte("note"))}
-			approval, err := seed.Request(ctx, protocol.Principal{UserID: owner.ID, Capabilities: []string{policy.RequestCapability}}, action, "preview fixture")
+			action, err := policy.ReviewedAction("synthetic-run", "test-action", "preview:fixture")
+			if err != nil {
+				t.Fatal(err)
+			}
+			approval, err := seed.RequestReviewed(ctx, protocol.Principal{UserID: owner.ID, Capabilities: []string{policy.RequestCapability}}, action, "preview:fixture", "preview fixture")
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -34,10 +34,12 @@ func TestHumanApprovalRoutesAuthorizeOwnerAndNoClaimEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	service := policy.NewApprovals(db, approvalRuns{})
-	action := policy.Action{RunID: "run-a", ActionID: "action-a", Kind: "record.note",
-		Fingerprint: policy.Fingerprint("record.note", []byte("synthetic note"))}
+	action, err := policy.ReviewedAction("run-a", "action-a", "preview:fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
 	relay := protocol.Principal{UserID: "member-a", Capabilities: []string{policy.RequestCapability, policy.ClaimCapability}}
-	a, err := service.Request(ctx, relay, action, "Save a synthetic note")
+	a, err := service.RequestReviewed(ctx, relay, action, "preview:fixture", "Save a synthetic note")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,6 +96,9 @@ func TestHumanApprovalRoutesAuthorizeOwnerAndNoClaimEndpoint(t *testing.T) {
 			expose := strings.Contains(out.Body.String(), "Save a synthetic note")
 			if out.Code != c.want || expose != c.expose {
 				t.Fatalf("status %d, expose=%v, body=%s", out.Code, expose, out.Body.String())
+			}
+			if c.expose && !strings.Contains(out.Body.String(), "preview:fixture") {
+				t.Fatal("preview scope absent")
 			}
 			if c.expose && strings.Contains(out.Body.String(), "action-a") {
 				t.Fatal("internal action identifier exposed")

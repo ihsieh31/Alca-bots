@@ -71,17 +71,18 @@ func RegisterApprovals(g *Gateway, approvals HumanApprovals) error {
 }
 
 type approvalView struct {
-	ID          string       `json:"id"`
-	RunID       string       `json:"run_id"`
-	Kind        string       `json:"kind"`
-	Fingerprint string       `json:"fingerprint"`
-	Summary     string       `json:"summary"`
-	State       policy.State `json:"state"`
-	ExpiresAt   time.Time    `json:"expires_at"`
+	ReviewedScope *policy.ReviewScope `json:"reviewed_scope,omitempty"`
+	ID            string              `json:"id"`
+	RunID         string              `json:"run_id"`
+	Kind          string              `json:"kind"`
+	Fingerprint   string              `json:"fingerprint"`
+	Summary       string              `json:"summary"`
+	State         policy.State        `json:"state"`
+	ExpiresAt     time.Time           `json:"expires_at"`
 }
 
 func viewApproval(a policy.Approval) approvalView {
-	return approvalView{ID: a.ID, RunID: a.Action.RunID, Kind: a.Action.Kind,
+	return approvalView{ReviewedScope: a.ReviewScope(), ID: a.ID, RunID: a.Action.RunID, Kind: a.Action.Kind,
 		Fingerprint: a.Action.Fingerprint, Summary: a.Summary, State: a.State, ExpiresAt: a.ExpiresAt}
 }
 
