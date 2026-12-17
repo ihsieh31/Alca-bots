@@ -96,7 +96,7 @@ func Assemble(ctx context.Context, cfg Config, deps Dependencies) (*App, error) 
 	app.db = db
 	migrations := migrationSets()
 	if cfg.BudgetAdminPreview {
-		migrations = append(migrations, governance.BudgetMigrations())
+		migrations = append(migrations, governance.BudgetMigrations(), governance.PriceMigrations())
 	}
 	if err := db.Migrate(ctx, migrations); err != nil {
 		_ = db.Close()
