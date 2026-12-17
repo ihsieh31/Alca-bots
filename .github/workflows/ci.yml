@@ -42,6 +42,8 @@ jobs:
         run: bash web/scripts/test-web.sh
       - name: 檢查 host 案例編譯與依賴
         run: go -C spikes test -tags host -run '^$' github.com/ihsieh31/alca-bots/server/hosttests
+      - name: 檢查 M1 部署設定輸出
+        run: python3 -B server/scripts/test_prepare_m1.py
       - name: 執行 M1 預檢
         run: bash verify/tests/m1-preflight.sh
 
