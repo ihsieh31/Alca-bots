@@ -137,8 +137,8 @@ func TestPriceCatalogPreviewAppReopen(t *testing.T) {
 	a = boot(false)
 	checkTables(a, 1)
 	for method, want := range map[string]int{"GET": 404, "PUT": 405} {
-		if code, _ := requestStatusWithCookie(t, ctx, a.Handler(), method, path, cookie, body); code != want {
-			t.Fatalf("disabled %s %d", method, code)
+		if code, raw := requestStatusWithCookie(t, ctx, a.Handler(), method, path, cookie, body); code != want || strings.Contains(string(raw), "draft_rate_not_configured") {
+			t.Fatalf("disabled %s %d %s", method, code, raw)
 		}
 	}
 	closeApp(a)

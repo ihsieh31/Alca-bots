@@ -52,6 +52,10 @@ func RegisterDraftRates(g *Gateway, catalog *governance.PriceCatalog) error {
 		} else {
 			rates, err = catalog.Get(r.Context(), p, key)
 		}
+		if errors.Is(err, governance.ErrPriceUnknown) && r.Method == http.MethodGet {
+			writeProtocolError(w, http.StatusNotFound, &protocol.Error{Code: "draft_rate_not_configured"})
+			return
+		}
 		if err != nil {
 			writeBudgetError(w, err)
 			return

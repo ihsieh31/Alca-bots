@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
+import DraftRates from './DraftRates';
 import type { User } from '../../protocol/types';
 import { describeActionError } from '../../sync/actions';
 import { ApiError, request } from '../../sync/client';
@@ -162,6 +163,7 @@ export default function BudgetPreview({ ownerId, members }: { ownerId: string; m
       </dl> : null}
       {current?.balance ? <HeldReservations key={`${path}:${retry}`} path={path} /> : null}
       <p class="request-meta">此預覽只讀取本機帳本，不代表供應商帳單或訂閱餘額。</p>
+      <DraftRates />
     </div>
   </section>;
 }

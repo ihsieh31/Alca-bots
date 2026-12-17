@@ -172,7 +172,9 @@ func TestDraftRates(t *testing.T) {
 		call("PUT", path, "owner", testOrigin, bad, 400)
 	}
 	call("PUT", path+"&model=x", "owner", testOrigin, body, 400)
-	call("GET", path, "owner", testOrigin, "", 404)
+	if got := call("GET", path, "owner", testOrigin, "", 404); !strings.Contains(got, `"code":"draft_rate_not_configured"`) {
+		t.Fatalf("missing rate did not return typed 404: %s", got)
+	}
 	saved := call("PUT", path, "owner", testOrigin, body, 200)
 	if got := call("GET", path, "owner", testOrigin, "", 200); got != saved || !strings.Contains(got, `"cached":"9223372036854775807"`) || !strings.Contains(got, `"scope":"local_forecast_only"`) {
 		t.Fatal(got)
