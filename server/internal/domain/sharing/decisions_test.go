@@ -262,6 +262,38 @@ func TestDecideRetryConflict(t *testing.T) {
 	}
 }
 
+func TestCancelAfterApproveReturnsConflict(t *testing.T) {
+	fx := newDecisionFixture(t)
+	owner := fx.principal(decisionOwner, "member")
+	requester := fx.principal(decisionUser, "member")
+	if _, err := fx.decisions.DecideRequest(fx.ctx, owner, fx.request.ID, decisionSpec()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.requests.CancelRequest(fx.ctx, requester, fx.request.ID); !hasErrorCode(err, "conflict") {
+		t.Fatalf("已核准的請求不能回報撤回成功: %v", err)
+	}
+	if readDecisionState(t, fx) != "approved" || countReceipts(t, fx, "access.resolved") != 1 {
+		t.Fatal("撤回衝突不得改變終態或增加收據")
+	}
+}
+
+func TestRepeatDeniedDecisionReturnsSameTerminal(t *testing.T) {
+	fx := newDecisionFixture(t)
+	owner := fx.principal(decisionOwner, "member")
+	decision := decisionSpec()
+	decision.Approve = false
+	decision.Selection = nil
+	for range 2 {
+		result, err := fx.decisions.DecideRequest(fx.ctx, owner, fx.request.ID, decision)
+		if err != nil || result.State != "denied" {
+			t.Fatalf("拒絕重送應得到相同終態：%+v, %v", result, err)
+		}
+	}
+	if fx.delivery.callCount("stage") != 0 || countReceipts(t, fx, "access.resolved") != 1 {
+		t.Fatal("拒絕重送不得建立檔案或重複收據")
+	}
+}
+
 func TestCancelApproveRaceOneTerminal(t *testing.T) {
 	fx := newDecisionFixture(t)
 	owner := fx.principal(decisionOwner, "member")

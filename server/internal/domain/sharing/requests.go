@@ -224,9 +224,13 @@ func (r *Requests) CancelRequest(ctx context.Context, p protocol.Principal, id s
 		if record.requesterUserID != p.UserID {
 			return requestError("not_found", "errors.not_found")
 		}
-		if record.state != "pending" {
-			result = record.public()
+		switch record.state {
+		case "cancelled":
+			result = record.public() // 重送撤回回到同一終態
 			return nil
+		case "pending":
+		default:
+			return requestError("conflict", "errors.decision_conflict")
 		}
 		if err := tx.QueryRowContext(ctx,
 			`SELECT expires_at FROM sharing_access_requests WHERE id = ?`, id,
@@ -234,8 +238,7 @@ func (r *Requests) CancelRequest(ctx context.Context, p protocol.Principal, id s
 			return fmt.Errorf("查詢請求期限: %w", err)
 		}
 		if record.expired() {
-			result = record.public()
-			return nil
+			return requestError("conflict", "errors.decision_conflict")
 		}
 		now := time.Now().UTC().Truncate(time.Second)
 		res, err := tx.ExecContext(ctx,
@@ -250,8 +253,7 @@ func (r *Requests) CancelRequest(ctx context.Context, p protocol.Principal, id s
 			return fmt.Errorf("檢查撤回結果: %w", err)
 		}
 		if affected == 0 {
-			result = record.public()
-			return nil
+			return requestError("conflict", "errors.decision_conflict")
 		}
 		record.state = "cancelled"
 		record.decidedAt = now.Format(time.RFC3339)

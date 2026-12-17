@@ -33,7 +33,7 @@
 | GET | /access-requests | 回 `{items:[AccessRequest]}`，只列與目前身份相關的請求；每筆含 `requester_name` 與 `owner_name`（請求雙方的顯示名稱）。對 requester 保留 `source_run_id` 與 `delivery`，對 owner 的投影移除 `source_run_id`。此投影不代表一般成員取得 `/admin/users` 的讀取權限。 |
 | POST | /access-requests | 建立（`POST`）帶 `RequestSpec`：`{client_id,owner_user_id,description,reason,source_run_id?,paths}`，回單一 `AccessRequest`。來源 run 只在請求者的畫面用來返回工作。 |
 | POST | /access-requests/{id}/decide | 本人作決定，核准帶固定決定鍵與從自己檔案選定的路徑（要給的檔不在主機上時，先用 `PUT /files` 放進自己的檔案）。回應原本或新提交的終態，內容不同的核准重送回 `409 conflict`。 |
-| POST | /access-requests/{id}/cancel | 請求者可撤回待決項。回應原本或新提交的終態。 |
+| POST | /access-requests/{id}/cancel | 請求者可撤回待決項。首次與重送撤回都回同一個 cancelled；如果核准、拒絕或逾期已勝出，回 `409 conflict`。 |
 | GET | /deliveries/{id}?name=<manifest中的顯示名> | Sharing 重新驗證 session 對應的請求者與交付 ID，追加授權下載收據，再由 files 讀檔並比對 `Delivery.files[].name` 與 sha256 後回檔；一次只回一個檔案，多檔依 manifest 逐一下載。以附件下載回應、停用共用快取，不揭露主机路徑。 |
 | GET | /devices | 列出自己的裝置。 |
 | DELETE | /devices/{id} | 撤銷自己的裝置。 |
