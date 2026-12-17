@@ -56,7 +56,7 @@ func TestAppOptionalFileGrants(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ownerPrincipal := protocol.Principal{UserID: owner.ID, Role: "owner", Capabilities: []string{"admin.manage"}}
+	ownerPrincipal := protocol.Principal{UserID: owner.ID, Role: "owner", Capabilities: []string{"admin.manage", "admin.roles"}}
 	member, err := app.directory.CreateUser(ctx, identity.ServicePrincipal("control"), protocol.UserSpec{
 		Name: "recipient", DisplayName: "Recipient", ClientID: "grants-member", Role: "member",
 	})
@@ -108,5 +108,69 @@ func TestAppOptionalFileGrants(t *testing.T) {
 	}
 	if code, _ := requestStatusWithCookie(t, ctx, handler, http.MethodGet, path+"/file?path="+logical, readerCookie, nil); code != http.StatusNotFound {
 		t.Fatalf("revoked read returned %d", code)
+	}
+
+	historyPath := path + "/history"
+	other, err := app.directory.CreateUser(ctx, ownerPrincipal, protocol.UserSpec{
+		Name: "outsider", DisplayName: "Outsider", ClientID: "grants-outsider", Role: "member",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.directory.SetRole(ctx, ownerPrincipal, other.ID, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	otherInvite, err := sessions.IssuePairCode(ctx, ownerPrincipal, other.ID, "invite")
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherCookie := pairDevice(t, ctx, handler, otherInvite.Code)
+	for _, tc := range []struct {
+		cookie *http.Cookie
+		want   int
+	}{{otherCookie, 404}, {nil, 401}} {
+		if status, _ := requestStatusWithCookie(t, ctx, handler, http.MethodGet, historyPath, tc.cookie, nil); status != tc.want {
+			t.Fatalf("history access status=%d want=%d", status, tc.want)
+		}
+	}
+	assertHistory := func(h http.Handler, cookie *http.Cookie) string {
+		t.Helper()
+		data := requestWithCookie(t, ctx, h, http.MethodGet, historyPath, cookie, nil)
+		var result sharing.GrantHistory
+		if err := json.Unmarshal(data, &result); err != nil || result.State != "revoked" || result.HasOlder || len(result.Items) != 3 {
+			t.Fatalf("history: %s (%v)", data, err)
+		}
+		for i, event := range []string{"grant.issued", "grant.fetch_authorized", "grant.revoked"} {
+			want := owner.ID
+			if i == 1 {
+				want = member.ID
+			}
+			if result.Items[i].Action != event || result.Items[i].ActorUserID != want {
+				t.Fatalf("history order/actor: %+v", result.Items)
+			}
+		}
+		if strings.Contains(string(data), logical) || strings.Contains(string(data), content) || strings.Contains(string(data), "detail_json") {
+			t.Fatalf("history leaked private details: %s", data)
+		}
+		return string(data)
+	}
+	before := assertHistory(handler, ownerCookie)
+	if assertHistory(handler, readerCookie) != before {
+		t.Fatal("participants see inconsistent history")
+	}
+	if err := app.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	reopened := open()
+	if assertHistory(reopened.Handler(), readerCookie) != before {
+		t.Fatal("restart changed history")
+	}
+	if err := reopened.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	cfg.EnableFileGrants = false
+	disabled := open()
+	if status, _ := requestStatusWithCookie(t, ctx, disabled.Handler(), http.MethodGet, historyPath, ownerCookie, nil); status != 404 {
+		t.Fatalf("disabled history route returned %d", status)
 	}
 }

@@ -14,6 +14,7 @@ import (
 type FileGrants interface {
 	IssueGrant(context.Context, protocol.Principal, string, sharing.GrantSpec) (sharing.FileGrant, error)
 	ListGrants(context.Context, protocol.Principal) ([]sharing.FileGrant, error)
+	GrantHistory(context.Context, protocol.Principal, string) (sharing.GrantHistory, error)
 	RevokeGrant(context.Context, protocol.Principal, string) error
 	OpenGrantedFile(context.Context, protocol.Principal, string, string, sharing.GrantFiles) (io.ReadCloser, error)
 }
@@ -50,6 +51,15 @@ func RegisterFileGrants(g *Gateway, grants FileGrants, files sharing.GrantFiles)
 			}
 			w.Header().Set("Cache-Control", "no-store")
 			writeItems(w, items)
+		}},
+		{http.MethodGet, "/api/v1/grants/{id}/history", func(w http.ResponseWriter, r *http.Request, p protocol.Principal) {
+			history, err := grants.GrantHistory(r.Context(), p, r.PathValue("id"))
+			if err != nil {
+				WriteError(w, err)
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			WriteJSON(w, http.StatusOK, history)
 		}},
 		{http.MethodDelete, "/api/v1/grants/{id}", func(w http.ResponseWriter, r *http.Request, p protocol.Principal) {
 			if err := grants.RevokeGrant(r.Context(), p, r.PathValue("id")); err != nil {

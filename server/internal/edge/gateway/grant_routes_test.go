@@ -167,6 +167,16 @@ func TestOptInGrantHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	call(handler, "GET", fetch, "reader", "", http.StatusNotFound)
+	expired := call(handler, "GET", url+"/history", "reader", "", http.StatusOK)
+	var timeline sharing.GrantHistory
+	if err := json.Unmarshal(expired.Body.Bytes(), &timeline); err != nil || timeline.State != "expired" || timeline.ExpiresAt.IsZero() {
+		t.Fatalf("expired history: %s (%v)", expired.Body.String(), err)
+	}
+	for _, item := range timeline.Items {
+		if item.Action == "grant.expired" || item.Action == "grant.downloaded" {
+			t.Fatal("history invented an event")
+		}
+	}
 	call(handler, "DELETE", url, "owner", "", http.StatusNoContent)
 	call(handler, "DELETE", url, "owner", "", http.StatusNoContent)
 }

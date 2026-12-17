@@ -117,6 +117,8 @@ type AdminRunner interface {           // orchestrator 實作，組裝層轉接
 - `GET /api/v1/grants/{id}/file?path=…`：依原核准路徑下載附件，拒絕符號連結與任何未核准路徑。
 - `DELETE /api/v1/grants/{id}`：擁有者撤銷，重送原撤銷回 204。
 
+授權雙方可讀取 `GET /api/v1/grants/{id}/history`。回傳授權狀態、期限與最近 100 筆已提交的收據摘要，包含操作、成員 ID 和時間，依提交順序顯示；不回檔案路徑或原始稽核內容。逾期以已保存的期限判定，不另外捏造事件。下載授權收據只代表系統允許嘗試開檔，不表示傳輸完成或接收者已存檔。非授權雙方（含管理員）回 `not_found`。
+
 ### 管理員存取
 - `AdminQuery`：檢查呼叫者有 `admin.read` → 寫稽核 → 建立或沿用 admin_query 房間 → 經 `AdminRunner.RunAdmin` 以唯讀模式執行被查者的 bot。之後的每個問題與每次檔案瀏覽也寫稽核。
 - `AdminBrowse`、`AdminDownload`、`AdminQuery` 每次都寫稽核，`target_user_id` 是被查者。
