@@ -19,6 +19,7 @@ type groupPreview struct {
 	registry      *bots.Registry
 	collaboration *orchestrator.Collaboration
 	runs          *orchestrator.Repository
+	lifecycle     *orchestrator.Lifecycle
 }
 
 func newGroupPreview(service *messaging.Service, catalogue *bots.Service, repo *orchestrator.Repository) *groupPreview {
@@ -140,4 +141,108 @@ func (r groupPreviewRunner) Execute(ctx context.Context, run protocol.Run) error
 		}
 	}
 	return r.lifecycle.Execute(ctx, run)
+}
+
+func (g *groupPreview) CreateTaskPreview(ctx context.Context, p protocol.Principal, room, parent, key string, tasks []orchestrator.TaskSpec) (orchestrator.TaskBatch, error) {
+	if p.UserID == "" || !p.Can("task.delegate") {
+		return orchestrator.TaskBatch{}, &protocol.Error{Code: "forbidden"}
+	}
+	group, err := g.GetRoom(ctx, p, room)
+	if err != nil {
+		return orchestrator.TaskBatch{}, err
+	}
+	run, err := g.runs.Get(ctx, p.UserID, parent)
+	if err != nil {
+		return orchestrator.TaskBatch{}, err
+	}
+	if group.Kind != "group" || run.RoomID != room {
+		return orchestrator.TaskBatch{}, orchestrator.ErrNotFound
+	}
+	for _, task := range tasks {
+		ok, err := g.groups.CanRun(ctx, p.UserID, room, task.AssigneeBotID)
+		if err != nil {
+			return orchestrator.TaskBatch{}, err
+		}
+		if !ok {
+			return orchestrator.TaskBatch{}, orchestrator.ErrNotFound
+		}
+	}
+	return g.collaboration.CreateOwnerTaskBatch(ctx, p.UserID, parent, key, tasks)
+}
+
+func (g *groupPreview) GetTaskPreview(ctx context.Context, p protocol.Principal, room, batch string) (orchestrator.TaskBatch, error) {
+	if p.UserID == "" || !p.Can("room.read") {
+		return orchestrator.TaskBatch{}, &protocol.Error{Code: "forbidden"}
+	}
+	result, err := g.collaboration.TaskBatch(ctx, p.UserID, batch)
+	if err != nil {
+		return orchestrator.TaskBatch{}, err
+	}
+	run, err := g.runs.Get(ctx, p.UserID, result.ParentRunID)
+	if err != nil {
+		return orchestrator.TaskBatch{}, err
+	}
+	if run.RoomID != room {
+		return orchestrator.TaskBatch{}, orchestrator.ErrNotFound
+	}
+	return result, nil
+}
+
+func (g *groupPreview) taskTick(ctx context.Context, owner string) error {
+	tasks, err := g.collaboration.OpenTasks(ctx, owner)
+	if err != nil {
+		return err
+	}
+	for _, task := range tasks {
+		parent, err := g.runs.Get(ctx, owner, task.Parent)
+		if err != nil {
+			return err
+		}
+		p := protocol.Principal{UserID: owner}
+		cancel := parent.State == protocol.RunCancelled || parent.State == protocol.RunFailed
+		if task.Child == "" {
+			allowed, err := g.groups.CanRun(ctx, owner, parent.RoomID, task.Assignee)
+			if err != nil {
+				return err
+			}
+			if cancel || !allowed {
+				if _, err := g.collaboration.FinishTask(ctx, owner, task.ID, orchestrator.TaskOutcome{State: orchestrator.TaskCancelled}); err != nil {
+					return err
+				}
+				continue
+			}
+			items, err := g.HistoryThrough(ctx, owner, parent.RoomID, parent.TriggerSeq, 1)
+			if err != nil {
+				return err
+			}
+			if len(items) != 1 || items[0].ID != parent.TriggerMessageID {
+				return orchestrator.ErrConflict
+			}
+			m, err := g.groups.EnsureTaskInput(ctx, owner, parent.RoomID, task.ID, task.Assignee, items[0].WorkspaceVersion, task.Instruction)
+			if err != nil {
+				return err
+			}
+			if err := g.collaboration.QueueTask(ctx, owner, task.ID, m); err != nil && !errors.Is(err, orchestrator.ErrConflict) {
+				return err
+			}
+			continue
+		}
+		child, err := g.runs.Get(ctx, owner, task.Child)
+		if err != nil {
+			return err
+		}
+		if cancel && (child.State == protocol.RunQueued || child.State == protocol.RunRunning || child.State == protocol.RunStarting || child.State == protocol.RunInterrupted) {
+			child, err = g.lifecycle.Cancel(ctx, p, child.ID)
+			if err != nil {
+				return err
+			}
+		}
+		switch child.State {
+		case protocol.RunCompleted, protocol.RunFailed, protocol.RunCancelled:
+			if _, err := g.collaboration.FinishTask(ctx, owner, task.ID, orchestrator.TaskOutcome{ChildRunID: child.ID, State: orchestrator.TaskState(child.State), ResultMessageID: child.FinalMessageID, ErrorCode: child.ErrorCode}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

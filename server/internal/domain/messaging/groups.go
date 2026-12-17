@@ -3,6 +3,7 @@ package messaging
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -401,4 +402,53 @@ func (g *Groups) CanRun(ctx context.Context, owner, roomID, botID string) (bool,
 		return false, err
 	}
 	return slices.ContainsFunc(targets, func(t MentionTarget) bool { return t.ID == botID }), nil
+}
+
+// EnsureTaskInput persists an isolated task room and its one triggering message.
+func (g *Groups) EnsureTaskInput(ctx context.Context, owner, parent, taskID, botID, version, text string) (protocol.Message, error) {
+	var out protocol.Message
+	err := g.service.db.Write(ctx, func(tx *sql.Tx) error {
+		if _, err := requireGroup(ctx, tx, owner, parent); err != nil {
+			return err
+		}
+		key := "task:" + taskID
+		existing, _, err := roomByClientID(ctx, tx, owner, key)
+		if err == nil {
+			record, err := messageByClientID(ctx, tx, owner, existing.ID, key)
+			if err != nil {
+				return err
+			}
+			if existing.Kind != "task" || existing.LeadBotID != botID || record.Text != text || record.WorkspaceVersion != version {
+				return ErrConflict
+			}
+			out = record.message()
+			return nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		room, err := protocol.NewID("room")
+		if err != nil {
+			return err
+		}
+		msg, err := protocol.NewID("msg")
+		if err != nil {
+			return err
+		}
+		now := time.Now().UTC().Format(time.RFC3339)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO messaging_rooms(id,owner_id,kind,title,lead_bot_id,parent_room_id,task_id,workspace_version,last_seq,created_at,client_id,request_hash) VALUES(?,?,'task','分派任務',?,?,?,?,1,?,?,?)`, room, owner, botID, parent, taskID, version, now, key, key); err != nil {
+			return err
+		}
+		body, err := json.Marshal(messageBody{Text: text})
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO messaging_messages(id,owner_user_id,room_id,seq,client_id,author_kind,author_id,kind,body_json,mentions_json,workspace_version,request_hash,created_at) VALUES(?,?,?,1,?,'user',?,'text',?,'[]',?,?,?)`, msg, owner, room, key, owner, string(body), version, key, now); err != nil {
+			return err
+		}
+		record, err := messageByID(ctx, tx, owner, room, msg)
+		out = record.message()
+		return err
+	})
+	return out, err
 }

@@ -141,6 +141,23 @@ func getBatchKey(ctx context.Context, q queryRower, owner, parent, key string) (
 // CreateTaskBatch seals a finite set of ordered child work in one transaction.
 // A stable dispatch key owned by the parent run prevents duplicate children.
 func (c *Collaboration) CreateTaskBatch(ctx context.Context, owner, parent, key string, tasks []TaskSpec) (TaskBatch, error) {
+	return c.createTaskBatch(ctx, owner, parent, key, tasks, false)
+}
+
+// CreateOwnerTaskBatch also accepts a completed source run for manual follow-up.
+func (c *Collaboration) CreateOwnerTaskBatch(ctx context.Context, owner, parent, key string, tasks []TaskSpec) (TaskBatch, error) {
+	if len(tasks) > 4 {
+		return TaskBatch{}, ErrInvalidRequest
+	}
+	for _, task := range tasks {
+		if len(task.Instruction) > 4096 {
+			return TaskBatch{}, ErrInvalidRequest
+		}
+	}
+	return c.createTaskBatch(ctx, owner, parent, key, tasks, true)
+}
+
+func (c *Collaboration) createTaskBatch(ctx context.Context, owner, parent, key string, tasks []TaskSpec, manual bool) (TaskBatch, error) {
 	if owner == "" || parent == "" || strings.TrimSpace(key) == "" || len(key) > 256 || len(tasks) == 0 {
 		return TaskBatch{}, ErrInvalidRequest
 	}
@@ -198,8 +215,17 @@ func (c *Collaboration) CreateTaskBatch(ctx context.Context, owner, parent, key 
 		if err != nil {
 			return err
 		}
-		if state != protocol.RunRunning {
+		if state != protocol.RunRunning && !(manual && state == protocol.RunCompleted) {
 			return ErrConflict
+		}
+		if manual {
+			var pending int
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM orchestrator_tasks WHERE owner_user_id=? AND state IN ('queued','running')`, owner).Scan(&pending); err != nil {
+				return err
+			}
+			if pending+len(specs) > 24 {
+				return ErrConflict
+			}
 		}
 		id, err = protocol.NewID("batch")
 		if err != nil {
@@ -381,4 +407,57 @@ func collaborationHash(value any) (string, error) {
 	}
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:]), nil
+}
+
+type OpenTask struct{ ID, Parent, Assignee, Instruction, Child string }
+
+func (c *Collaboration) OpenTasks(ctx context.Context, owner string) ([]OpenTask, error) {
+	rows, err := c.repo.db.Read(ctx).QueryContext(ctx, `SELECT t.id,b.parent_run_id,t.assignee_bot_id,t.instruction,COALESCE(t.child_run_id,'') FROM orchestrator_tasks t JOIN orchestrator_task_batches b ON b.id=t.batch_id AND b.owner_user_id=t.owner_user_id WHERE t.owner_user_id=? AND t.state IN('queued','running') ORDER BY b.id,t.position`, owner)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []OpenTask
+	for rows.Next() {
+		var task OpenTask
+		if err := rows.Scan(&task.ID, &task.Parent, &task.Assignee, &task.Instruction, &task.Child); err != nil {
+			return nil, err
+		}
+		out = append(out, task)
+	}
+	return out, rows.Err()
+}
+
+func (c *Collaboration) QueueTask(ctx context.Context, owner, id string, m protocol.Message) error {
+	return c.repo.db.Write(ctx, func(tx *sql.Tx) error {
+		var assignee, child, parent string
+		var state TaskState
+		err := tx.QueryRowContext(ctx, `SELECT t.assignee_bot_id,COALESCE(t.child_run_id,''),b.parent_run_id,t.state FROM orchestrator_tasks t JOIN orchestrator_task_batches b ON b.id=t.batch_id AND b.owner_user_id=t.owner_user_id WHERE t.owner_user_id=? AND t.id=?`, owner, id).Scan(&assignee, &child, &parent, &state)
+		if err != nil {
+			return err
+		}
+		if child != "" || state != TaskQueued {
+			return nil
+		}
+		var runState string
+		var cancelled bool
+		if err := tx.QueryRowContext(ctx, `SELECT state,cancel_requested FROM orchestrator_runs WHERE owner_user_id=? AND id=?`, owner, parent).Scan(&runState, &cancelled); err != nil {
+			return err
+		}
+		if cancelled || runState == "cancelled" || runState == "failed" {
+			return ErrConflict
+		}
+		if m.OwnerUserID != owner || m.ID == "" || m.RoomID == "" || m.Seq != 1 {
+			return ErrInvalidRequest
+		}
+		run, err := protocol.NewID("run")
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO orchestrator_runs(id,owner_user_id,bot_id,room_id,task_id,trigger_kind,trigger_ref,trigger_seq,mode,state,queued_at) VALUES(?,?,?,?,?,'task',?,?,'normal','queued',?)`, run, owner, assignee, m.RoomID, id, m.ID, m.Seq, nowText()); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE orchestrator_tasks SET state='running',child_run_id=? WHERE owner_user_id=? AND id=?`, run, owner, id)
+		return err
+	})
 }

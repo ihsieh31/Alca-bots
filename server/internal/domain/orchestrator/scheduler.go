@@ -63,6 +63,7 @@ type Runner interface {
 
 // SchedulerOptions 設定排程器的全域上限與補掃間隔；零值使用預設值。
 type SchedulerOptions struct {
+	TaskTick     func(context.Context, string) error
 	GlobalLimit  int
 	ScanInterval time.Duration
 
@@ -89,6 +90,7 @@ type Scheduler struct {
 
 	globalLimit  int
 	scanInterval time.Duration
+	taskTick     func(context.Context, string) error
 	groupTrigger func(context.Context, string, protocol.Message) (bool, bool, error)
 
 	scanMu sync.Mutex
@@ -125,6 +127,7 @@ func NewScheduler(repo *Repository, m Messages, users Users, policy Policies, ru
 		globalLimit:  opts.GlobalLimit,
 		scanInterval: opts.ScanInterval,
 		groupTrigger: opts.GroupTrigger,
+		taskTick:     opts.TaskTick,
 		wake:         make(chan struct{}, 1),
 		running:      make(map[string]bool),
 		pairs:        make(map[pairKey]int),
@@ -162,6 +165,11 @@ func (s *Scheduler) Scan(ctx context.Context) error {
 		return fmt.Errorf("orchestrator: 列出有效使用者: %w", err)
 	}
 	for _, user := range users {
+		if s.taskTick != nil {
+			if err := s.taskTick(ctx, user.ID); err != nil {
+				return err
+			}
+		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}

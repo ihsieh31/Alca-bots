@@ -93,6 +93,53 @@ func TestOptInGroupRoutesAndBoundedBotFollowup(t *testing.T) {
 	if base.count() != 7 {
 		t.Fatalf("replayed group had %d starts", base.count())
 	}
+	var parent protocol.Run
+	for _, run := range runs {
+		if run.BotID == env.room.LeadBotID {
+			parent = run
+			break
+		}
+	}
+	path := "/api/v1/group-rooms/" + env.room.ID + "/runs/" + parent.ID + "/task-batches"
+	body := map[string]any{"client_id": "manual-1", "tasks": []map[string]string{{"assignee_bot_id": worker.ID, "instruction": "test receipt"}}}
+	var batch struct {
+		ID      string
+		Pending int
+		Ready   bool
+	}
+	if err := json.Unmarshal(env.request(t, ctx, http.MethodPost, path, body), &batch); err != nil || batch.ID == "" || batch.Pending != 1 || batch.Ready {
+		t.Fatalf("batch %+v %v", batch, err)
+	}
+	read := "/api/v1/group-rooms/" + env.room.ID + "/task-batches/" + batch.ID
+	var got struct {
+		ID      string
+		Pending int
+	}
+	if err := json.Unmarshal(env.request(t, ctx, http.MethodGet, read, nil), &got); err != nil || got.ID != batch.ID || got.Pending != 1 {
+		t.Fatalf("read %+v %v", got, err)
+	}
+	code, _ := requestStatusWithCookie(t, ctx, app.Handler(), http.MethodGet, "/api/v1/group-rooms/not-this-room/task-batches/"+batch.ID, cookie, nil)
+	if code != http.StatusNotFound {
+		t.Fatalf("foreign room status=%d", code)
+	}
+
+	var finished struct {
+		Ready              bool
+		Succeeded, Pending int
+	}
+	waitFor(t, 5*time.Second, func() bool {
+		if err := app.scheduler.Scan(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(env.request(t, ctx, http.MethodGet, read, nil), &finished); err != nil {
+			t.Fatal(err)
+		}
+		return finished.Ready
+	})
+	if finished.Succeeded != 1 || finished.Pending != 0 || base.count() != 8 {
+		t.Fatalf("group child aggregate %+v, starts=%d", finished, base.count())
+	}
+
 	if err := app.Close(ctx); err != nil {
 		t.Fatal(err)
 	}

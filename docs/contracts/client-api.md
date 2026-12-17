@@ -177,3 +177,8 @@ M1 不實作本節，M5 加入。啟用事件重播後可協商 WebSocket；瀏�
 - 使用既有房間訊息與 runs 路由送訊息、讀歷史和查執行狀態；bot 最終訊息只會轉交給明確 @ 的活動成員。
 
 這個預覽的測試由真 HTTP handler、真 SQLite、版本快照與具腳本的引擎介面替身構成。預覽已可在支援此路由的伺服器登入後，從「協作」建立專職 bot 和群組並在既有聊天畫面工作。正式 M2 還需接上團隊政策、bot 編輯與分派批次 UI，並完成真機驗收。預覽資料庫有群組時維持相同開關，或用另一個目錄啟動 M1，避免舊排程器誤處理群組。
+
+群組預覽另可提交及讀取人工分派批次：
+
+- `POST /api/v1/group-rooms/{id}/runs/{run}/task-batches`（`task.delegate`）：提交 `{client_id,tasks:[{assignee_bot_id,instruction}]}`，保存有序的待派工收據。
+- `GET /api/v1/group-rooms/{id}/task-batches/{batch}`（`room.read`）：讀取本人群組的持久批次。各子任務有獨立房間及 run；全部終結後回傳成功、失敗與取消的彙整。
