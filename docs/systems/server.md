@@ -104,3 +104,5 @@ Server App 逐項檢查並引導完成：
 ### M7 systemd 離線封裝
 
 [packaging/linux](../../packaging/linux/) 只產生 systemd 單元封裝，未接入 M1 建置、安裝或開機流程。以 root 管理 /run/alca，helper 建立 root:_alca 0660 的 helper.sock。coordinator 使用 _alca，僅允許寫入 /var/lib/alca 與私有暫存空間。兩個單元都需要 /etc/alca/linux-host-ready，封裝不提供該檔。Linux 的帳號、worker、socket 對端驗證與金鑰管理完成前不得啟用。
+
+M7 Linux 以 `-tags alca_m7` 額外建置。該版本 alcad 只讀取 /etc/alca/alca.toml，從 / 逐層以檔案描述符開啟，要求 root 擁有、其他人不可寫、不可為符號連結。設定檔為單一連結的普通檔，最大 64 KiB，無未知欄位。固定資料、helper 與引擎路徑，service_uid 須與 _alca 一致，admin_gid 不可為零、服務主群組或保留的無效群組，關機等待時間須短於單元逾時。設定檔僅含非機密設定，須讓 worker 可讀。這些限制不會修改預設 M1 建置。

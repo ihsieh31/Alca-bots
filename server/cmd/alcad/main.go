@@ -69,7 +69,7 @@ func run(args []string) error {
 }
 
 func runServe(ctx context.Context, configPath string) error {
-	cfg, err := loadConfig(configPath)
+	cfg, err := loadServeConfig(configPath)
 	if err != nil {
 		return err
 	}
