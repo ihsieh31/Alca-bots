@@ -64,6 +64,12 @@ Prices: List / Set
 - 訂閱模式記錄執行次數與執行時間；管理員可以用 `daily_subscription_run_hours` 設上限。
 - 費用 = tokens × `prices` 表的單價；價格表由管理員在 UI 維護。
 
+### 月份報表與對帳
+- M3 組裝透過既有的 Web session、同源檢查和權限 middleware 註冊 `GET /api/v1/admin/budgets/{user}/{month}`，回傳該成員當月的保留額和已結算額（整數微美元）。只有帶 `admin.manage` 且角色為 owner／admin 的人員可用。
+- 核對供應商帳單、確認請求不再執行後，提交 `POST /api/v1/admin/budgets/{user}/{month}/reservations/{id}/reconcile`。明填 `actual_micros` 與證據種類 `provider_statement` 或 `confirmed_not_charged`（後者限零元）；待確認的請求保留原額度。管理入口不會重送或接觸供應商。
+- 結算和包含操作者、對象、原請求 ID、帳期與證據種類的 `budget.reconciled` 收據同一交易。相同操作者重試傳回原收據；與先行結算衝突則保留原結果。收據沿用 governance 的稽核來源。
+- 這個端點切片尚未註冊於任何現有階段；正式開通前，把結果待核對的工作清單、可核對的供應商識別和操作審查流程接上。
+
 ### 用量
 - `RecordUsage` 由 llmproxy（API）與 orchestrator（執行次數、時間、訂閱模式）呼叫，以「日 × 使用者 × bot × 來源 × 模型 × 用途」累加。
 
