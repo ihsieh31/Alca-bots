@@ -26,7 +26,7 @@ trap 'exit 1' HUP INT TERM
 name=alca-m1
 bundle="$work/$name"
 mkdir -p "$bundle/bin" "$bundle/deploy"
-cp "$root/server/bin/alcad" "$root/server/bin/alca-helper" "$bundle/bin/"
+cp "$root/server/bin/alcad" "$root/server/bin/alca-helper" "$root/server/scripts/prepare-m1.py" "$bundle/bin/"
 cp "$root/server/config/alca.example.toml" "$root/version.json" "$root/LICENSE" "$bundle/"
 cp "$root/server/deploy/dev.alca.alcad.plist.tmpl" \
   "$root/server/deploy/dev.alca.helper.plist.tmpl" \
