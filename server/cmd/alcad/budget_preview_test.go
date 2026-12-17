@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/ihsieh31/alca-bots/server/internal/domain/governance"
+	"github.com/ihsieh31/alca-bots/server/pkg/protocol"
 )
 
 func TestBudgetAdminPreviewApp(t *testing.T) {
@@ -88,5 +89,53 @@ func TestBudgetAdminPreviewApp(t *testing.T) {
 				t.Fatalf("balance=%+v err=%v", bal, err)
 			}
 		})
+	}
+}
+
+func TestPriceCatalogPreviewAppReopen(t *testing.T) {
+	ctx := context.Background()
+	cfg := testConfig(t, "price-preview")
+	boot := func(enabled bool) *App {
+		t.Helper()
+		cfg.BudgetAdminPreview = enabled
+		app, err := Assemble(ctx, cfg, testDeps(cfg, &recordingLogins{}, &fakeEngine{}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = app.Close(ctx) })
+		return app
+	}
+	closeApp := func(a *App) {
+		t.Helper()
+		if err := a.Close(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkTables := func(a *App, want int) {
+		t.Helper()
+		var count int
+		if err := a.db.Read(ctx).QueryRowContext(ctx,
+			"SELECT count(*) FROM sqlite_master WHERE type='table' AND name='governance_prices'").Scan(&count); err != nil || count != want {
+			t.Fatalf("catalog tables=%d want=%d err=%v", count, want, err)
+		}
+	}
+	a := boot(false)
+	checkTables(a, 0)
+	closeApp(a)
+	a = boot(true)
+	checkTables(a, 1)
+	by := protocol.Principal{UserID: "owner", Role: "owner", Capabilities: []string{governance.BudgetAdminCapability}}
+	key := governance.PriceKey{Provider: "fixture", Model: "model"}
+	rate := governance.TokenRates{Input: 1, Output: 2, Cached: 3}
+	if err := governance.NewPriceCatalog(a.db).Set(ctx, by, key, rate); err != nil {
+		t.Fatal(err)
+	}
+	closeApp(a)
+	a = boot(false)
+	checkTables(a, 1)
+	closeApp(a)
+	a = boot(true)
+	if got, err := governance.NewPriceCatalog(a.db).Get(ctx, by, key); err != nil || got != rate {
+		t.Fatalf("catalog rate=%+v want=%+v err=%v", got, rate, err)
 	}
 }

@@ -101,7 +101,7 @@ func Assemble(ctx context.Context, cfg Config, deps Dependencies) (*App, error) 
 		sets = append(sets, orchestrator.CollaborationMigrations())
 	}
 	if cfg.BudgetAdminPreview {
-		sets = append(sets, governance.BudgetMigrations())
+		sets = append(sets, governance.BudgetMigrations(), governance.PriceMigrations())
 	}
 	if cfg.EnableFileGrants {
 		sets = append(sets, sharing.MigrationsGrants())
