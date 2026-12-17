@@ -5,12 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-
-	"github.com/pelletier/go-toml/v2"
 )
 
 // Config 是 coordinator 與 worker 共用的服務設定。
@@ -36,22 +33,6 @@ type configFile struct {
 	AdminGID          uint64 `toml:"admin_gid"`
 	MaxConcurrentRuns int    `toml:"max_concurrent_runs"`
 	ShutdownSeconds   int    `toml:"shutdown_seconds"`
-}
-
-func loadConfig(path string) (Config, error) {
-	trimmed := strings.TrimSpace(path)
-	if trimmed == "" {
-		return Config{}, errors.New("缺少設定檔路徑；請使用 -config <toml>")
-	}
-	content, err := os.ReadFile(trimmed)
-	if err != nil {
-		return Config{}, fmt.Errorf("讀取設定檔: %w", err)
-	}
-	var raw configFile
-	if err := toml.Unmarshal(content, &raw); err != nil {
-		return Config{}, fmt.Errorf("解析設定檔: %w", err)
-	}
-	return configFromFile(raw)
 }
 
 func configFromFile(raw configFile) (Config, error) {

@@ -174,3 +174,15 @@ worker 依 [RPC](../contracts/rpc.md#worker-完整性與恢復) 在已驗證 uid
 `MemberAccess` 固定 fd 後只增加指定 uid 的存取；`osFS.MemberAccess` 與 Clone 可一併注入 files。`VerifyFrozenWorkspace` 是 files／worker 共用的 manifest 契約驗證入口。真程序回收以 `-tags host` 的 `TestHostRestartReclaimsRecordedProcess` 與 `TestHostRecoveryNeverSignalsReusedPID` 驗證；兩個成員帳號與真引擎的版本讀取／竄改失敗由 `hosttests.TestHostTwoMembersFrozenWorkspaceIntegrity` 驗證，缺部署、本人 session 或授權旗標只輸出 INFO／needs-host。
 
 安全審查修正的驗證界線：第 2 項以祖先目錄置換測試確認 fd ACL 不會作用到外部檔案；第 5 項以重啟收據、pending 意圖與真程序 pid 世代測試確認不誤報 stopped；第 7 項測試資料庫身分綁定且拒絕換人；第 8 項測試 files 真 SQLite／FS 產物通過 worker 的完整驗證，並清除繼承寫入 ACL；第 9 項測試啟動前／收尾後竄改失敗與 supervisor 不提交回答；第 10 項測試單檔上傳回傳包含該檔的完整版本。需要 Unix socket 與兩個帳號的案例在受限沙盒可能略過，不能把略過當真機 PASS。
+
+### M7 Linux 本機身分（僅 alca_m7 建置）
+
+Linux 以連線上的 SO_PEERCRED 取有效 UID、GID，再由 SO_PEERGROUPS 取建立連線當時的附加群組。Peer.Groups 包含主要群組，供 control 原有的管理群組判斷使用。只接受已連線的 Unix stream。無法取得完整憑證時拒絕，不依賴 RPC 自報、PID 查詢或重新查詢目前的群組成員。要求同一主機使用者命名空間與支援 SO_PEERGROUPS 的核心。預設建置仍使用 not_available。
+
+### M7 systemd worker 隔離演練
+
+僅 Linux alca_m7 版本的 helper 在固定資料根目錄與服務 UID 符合時接受兩個預先佈建的測試成員 m7test-a、m7test-b。啟動另需 root 管理的 /etc/alca/linux-worker-drill 空檔。只允許固定 systemctl start、stop 與固定單元名稱。停用演練旗標後仍可停止這兩個測試 worker。user.create、user.disable 與 ACL 仍不提供 Linux 佈建功能。不得在正式環境使用測試帳號。
+
+### M7 Linux vault 主金鑰（僅 alca_m7 建置）
+
+主機管理者另行提供 /etc/alca/vault.key，root 擁有、0400、單一連結、32 個原始位元組。一般 _alca 程序無法直接開啟。只有 alcad.service 使用 systemd OpenFile 將名為 alca-vault 的唯讀描述符交給 coordinator。coordinator 不接受路徑或金鑰參數，逐層以 O_PATH、O_NOFOLLOW 驗證固定路徑、擁有者及模式，確認檔案與描述符的裝置和 inode 相符後才讀取。每次讀取都重驗，變更即拒絕；換鑰涉及既有機密的遷移，不能直接替換檔案。不得將主金鑰交給 helper 或 worker。
