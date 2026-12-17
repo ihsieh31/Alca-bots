@@ -52,10 +52,11 @@ const (
 
 // 成員 worker 只接受以下方法；登入代碼走 worker.login 同連線的後續 frame。
 const (
-	MethodWorkerStatus Method = "worker.status"
-	MethodWorkerStart  Method = "worker.start"
-	MethodWorkerCancel Method = "worker.cancel"
-	MethodWorkerLogin  Method = "worker.login"
+	MethodWorkerStatus     Method = "worker.status"
+	MethodWorkerAuthStatus Method = "worker.auth_status"
+	MethodWorkerStart      Method = "worker.start"
+	MethodWorkerCancel     Method = "worker.cancel"
+	MethodWorkerLogin      Method = "worker.login"
 )
 
 var helperMethods = []Method{
@@ -70,6 +71,7 @@ var helperMethods = []Method{
 
 var workerMethods = []Method{
 	MethodWorkerStatus,
+	MethodWorkerAuthStatus,
 	MethodWorkerStart,
 	MethodWorkerCancel,
 	MethodWorkerLogin,

@@ -23,6 +23,7 @@ const (
 )
 
 type workerServerRuntime struct {
+	authProbe    authProbe
 	peerIdentity func(*net.UnixConn) (Peer, error)
 	runner       processRunner
 	loginRunner  loginRunner
@@ -33,6 +34,7 @@ type workerServerRuntime struct {
 func defaultWorkerServerRuntime() workerServerRuntime {
 	return workerServerRuntime{
 		peerIdentity: PeerIdentity,
+		authProbe:    nativeProbe(),
 		runner:       osProcessRunner{},
 		loginRunner:  osLoginRunner{},
 		clock:        realWorkerClock{},
@@ -430,6 +432,10 @@ func (s *workerServer) handleConn(wc *workerConn) {
 		}
 		if !rpc.Method(req.Method).IsWorker() {
 			_ = wc.writeError(req.ID, invalidRequest("errors.unknown_method"))
+			continue
+		}
+		if rpc.Method(req.Method) == rpc.MethodWorkerAuthStatus {
+			s.handleAuthStatus(wc, req)
 			continue
 		}
 		var binding struct {
