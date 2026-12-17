@@ -205,6 +205,11 @@ func Assemble(ctx context.Context, cfg Config, deps Dependencies) (*App, error) 
 			_ = db.Close()
 			return nil, fmt.Errorf("alcad: 註冊群組預覽路由: %w", err)
 		}
+		if err := gateway.RegisterTaskPreview(handler, preview); err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+
 	}
 	if err := gateway.RegisterSharing(handler, library, sharingRequests, sharingDecisions); err != nil {
 		_ = db.Close()

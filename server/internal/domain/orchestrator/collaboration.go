@@ -141,6 +141,23 @@ func getBatchKey(ctx context.Context, q queryRower, owner, parent, key string) (
 // CreateTaskBatch seals a finite set of ordered child work in one transaction.
 // A stable dispatch key owned by the parent run prevents duplicate children.
 func (c *Collaboration) CreateTaskBatch(ctx context.Context, owner, parent, key string, tasks []TaskSpec) (TaskBatch, error) {
+	return c.createTaskBatch(ctx, owner, parent, key, tasks, false)
+}
+
+// CreateOwnerTaskBatch also accepts a completed source run for manual follow-up.
+func (c *Collaboration) CreateOwnerTaskBatch(ctx context.Context, owner, parent, key string, tasks []TaskSpec) (TaskBatch, error) {
+	if len(tasks) > 4 {
+		return TaskBatch{}, ErrInvalidRequest
+	}
+	for _, task := range tasks {
+		if len(task.Instruction) > 4096 {
+			return TaskBatch{}, ErrInvalidRequest
+		}
+	}
+	return c.createTaskBatch(ctx, owner, parent, key, tasks, true)
+}
+
+func (c *Collaboration) createTaskBatch(ctx context.Context, owner, parent, key string, tasks []TaskSpec, manual bool) (TaskBatch, error) {
 	if owner == "" || parent == "" || strings.TrimSpace(key) == "" || len(key) > 256 || len(tasks) == 0 {
 		return TaskBatch{}, ErrInvalidRequest
 	}
@@ -198,8 +215,17 @@ func (c *Collaboration) CreateTaskBatch(ctx context.Context, owner, parent, key 
 		if err != nil {
 			return err
 		}
-		if state != protocol.RunRunning {
+		if state != protocol.RunRunning && !(manual && state == protocol.RunCompleted) {
 			return ErrConflict
+		}
+		if manual {
+			var pending int
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM orchestrator_tasks WHERE owner_user_id=? AND state IN ('queued','running')`, owner).Scan(&pending); err != nil {
+				return err
+			}
+			if pending+len(specs) > 24 {
+				return ErrConflict
+			}
 		}
 		id, err = protocol.NewID("batch")
 		if err != nil {

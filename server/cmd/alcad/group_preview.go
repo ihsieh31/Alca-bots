@@ -141,3 +141,48 @@ func (r groupPreviewRunner) Execute(ctx context.Context, run protocol.Run) error
 	}
 	return r.lifecycle.Execute(ctx, run)
 }
+
+func (g *groupPreview) CreateTaskPreview(ctx context.Context, p protocol.Principal, room, parent, key string, tasks []orchestrator.TaskSpec) (orchestrator.TaskBatch, error) {
+	if p.UserID == "" || !p.Can("task.delegate") {
+		return orchestrator.TaskBatch{}, &protocol.Error{Code: "forbidden"}
+	}
+	group, err := g.GetRoom(ctx, p, room)
+	if err != nil {
+		return orchestrator.TaskBatch{}, err
+	}
+	run, err := g.runs.Get(ctx, p.UserID, parent)
+	if err != nil {
+		return orchestrator.TaskBatch{}, err
+	}
+	if group.Kind != "group" || run.RoomID != room {
+		return orchestrator.TaskBatch{}, orchestrator.ErrNotFound
+	}
+	for _, task := range tasks {
+		ok, err := g.groups.CanRun(ctx, p.UserID, room, task.AssigneeBotID)
+		if err != nil {
+			return orchestrator.TaskBatch{}, err
+		}
+		if !ok {
+			return orchestrator.TaskBatch{}, orchestrator.ErrNotFound
+		}
+	}
+	return g.collaboration.CreateOwnerTaskBatch(ctx, p.UserID, parent, key, tasks)
+}
+
+func (g *groupPreview) GetTaskPreview(ctx context.Context, p protocol.Principal, room, batch string) (orchestrator.TaskBatch, error) {
+	if p.UserID == "" || !p.Can("room.read") {
+		return orchestrator.TaskBatch{}, &protocol.Error{Code: "forbidden"}
+	}
+	result, err := g.collaboration.TaskBatch(ctx, p.UserID, batch)
+	if err != nil {
+		return orchestrator.TaskBatch{}, err
+	}
+	run, err := g.runs.Get(ctx, p.UserID, result.ParentRunID)
+	if err != nil {
+		return orchestrator.TaskBatch{}, err
+	}
+	if run.RoomID != room {
+		return orchestrator.TaskBatch{}, orchestrator.ErrNotFound
+	}
+	return result, nil
+}
