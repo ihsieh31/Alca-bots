@@ -7,6 +7,7 @@ import { sessionEpoch } from '../../sync/store';
 import { Button } from '../../ui/Button';
 import { confirm, Sheet } from '../../ui/Confirm';
 import { InlineError } from '../../ui/Status';
+import { GrantHistory } from './GrantHistory';
 
 interface Grant {
   id: string;
@@ -92,6 +93,7 @@ function GrantCard({ item, forMe, partner, onRevoked }: {
   item: Grant; forMe: boolean; partner: string; onRevoked: () => Promise<void>;
 }) {
   const [error, setError] = useState<string | null>(null);
+  const [showHistory, setShowHistory] = useState(false);
   const expires = item.expires_at ? Date.parse(item.expires_at) : NaN;
   const active = !item.revoked_at && (item.mode === 'standing' || expires > Date.now());
   async function revoke() {
@@ -122,7 +124,12 @@ function GrantCard({ item, forMe, partner, onRevoked }: {
         }
       }}>下載</Button> : null}
     </li>)}</ul>
-    {!forMe && active ? <Button size="sm" onPress={revoke}>撤銷下載授權</Button> : null}
+    <div class="request-actions">
+      <Button size="sm" onPress={() => setShowHistory(true)}>查看授權紀錄</Button>
+      {!forMe && active ? <Button size="sm" onPress={revoke}>撤銷下載授權</Button> : null}
+    </div>
+    {showHistory ? <GrantHistory id={item.id} ownerId={item.owner_user_id} granteeId={item.grantee_user_id}
+      onClose={() => setShowHistory(false)} /> : null}
     <InlineError text={error} />
   </article>;
 }
