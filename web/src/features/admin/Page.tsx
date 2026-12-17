@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import BudgetPreview from './BudgetPreview';
 import type { Invite, Policy, PolicyPatch, User } from '../../protocol/types';
 import { IconLock, IconPerson, type PageComponent } from '../../app/router';
 import {
@@ -583,6 +584,7 @@ const AdminPage: PageComponent = () => {
         )}
       </section>
       <PolicyEditor />
+      {me.value?.user.role === "owner" && me.value.user.id ? <BudgetPreview key={me.value.user.id} ownerId={me.value.user.id} members={list} /> : null}
       {adding ? <NewMemberSheet onClose={() => setAdding(false)} /> : null}
     </div>
   );
