@@ -15,15 +15,16 @@ import (
 
 // Config 是 coordinator 與 worker 共用的服務設定。
 type Config struct {
-	Listen          string
-	PublicOrigin    string
-	DataDir         string
-	HelperSocket    string
-	ClaudeBin       string
-	ServiceUID      uint32
-	AdminGID        uint32
-	GlobalLimit     int
-	ShutdownSeconds int
+	Listen           string
+	PublicOrigin     string
+	DataDir          string
+	HelperSocket     string
+	ClaudeBin        string
+	ServiceUID       uint32
+	AdminGID         uint32
+	GlobalLimit      int
+	EnableFileGrants bool
+	ShutdownSeconds  int
 }
 
 type configFile struct {
@@ -34,6 +35,7 @@ type configFile struct {
 	ClaudeBin         string `toml:"claude_bin"`
 	ServiceUID        uint64 `toml:"service_uid"`
 	AdminGID          uint64 `toml:"admin_gid"`
+	EnableFileGrants  bool   `toml:"enable_file_grants"`
 	MaxConcurrentRuns int    `toml:"max_concurrent_runs"`
 	ShutdownSeconds   int    `toml:"shutdown_seconds"`
 }
@@ -56,13 +58,14 @@ func loadConfig(path string) (Config, error) {
 
 func configFromFile(raw configFile) (Config, error) {
 	cfg := Config{
-		Listen:          strings.TrimSpace(raw.Listen),
-		PublicOrigin:    strings.TrimRight(strings.TrimSpace(raw.PublicOrigin), "/"),
-		DataDir:         strings.TrimSpace(raw.DataDir),
-		HelperSocket:    strings.TrimSpace(raw.HelperSocket),
-		ClaudeBin:       strings.TrimSpace(raw.ClaudeBin),
-		GlobalLimit:     raw.MaxConcurrentRuns,
-		ShutdownSeconds: raw.ShutdownSeconds,
+		Listen:           strings.TrimSpace(raw.Listen),
+		PublicOrigin:     strings.TrimRight(strings.TrimSpace(raw.PublicOrigin), "/"),
+		DataDir:          strings.TrimSpace(raw.DataDir),
+		HelperSocket:     strings.TrimSpace(raw.HelperSocket),
+		ClaudeBin:        strings.TrimSpace(raw.ClaudeBin),
+		GlobalLimit:      raw.MaxConcurrentRuns,
+		EnableFileGrants: raw.EnableFileGrants,
+		ShutdownSeconds:  raw.ShutdownSeconds,
 	}
 	if raw.ServiceUID > uint64(^uint32(0)) || raw.AdminGID > uint64(^uint32(0)) {
 		return Config{}, errors.New("service_uid 與 admin_gid 必須是 32 位元無號整數")

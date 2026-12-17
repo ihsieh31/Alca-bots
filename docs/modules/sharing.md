@@ -104,6 +104,19 @@ type AdminRunner interface {           // orchestrator 實作，組裝層轉接
 6. `RevokeGrant`：之後的 `Fetch` 停止生效；已投遞的複本留在請求者的 inbox，UI 會清楚告知擁有者這一點。
 7. 請求 7 天沒有決定 → `expired`。
 
+### M4 授權的領域接點
+
+先沿用一次性交付；擁有者要開放後續存取時，以有效裝置對已核准請求呼叫 `IssueGrant`，明確指定期限或長期有效，以及原請求內的檔案清單。第一個用例以完整的邏輯路徑逐檔比對；資料夾若要批量分享，再由擁有者確認展開後的清單，不用路徑前綴隱含授權。相同決定重送沿用原授權；變更範圍走新請求與新核准。
+
+`OpenGrantedFile` 先確認請求者與擁有者仍是有效成員、期限未到、檔案在清單內，並先提交授權收據才交給 files 開啟。授權和撤銷在 Sharing 同一寫入者序列化；撤銷之後的新讀取被拒絕，已授權的讀取和已下載的副本不能追回。收據記的是授權，不把檔案開啟失敗當成成功交付。
+
+在部署方啟用 M4 檔案授權時，將 alcad 的 `enable_file_grants` 設為 `true` 並重啟。Coordinator 先套用獨立的授權遷移，再用 `gateway.RegisterFileGrants` 接上既有裝置驗證與同源寫入檢查。省略設定或設為 `false` 時不安裝授權表，也不註冊路由；已啟用的部署關掉功能時保留舊授權與收據，但無法再從 HTTP 使用。已加入 SQLite、HTTP 和真檔案的整合測試；收件匣介面與真機驗收仍在 M4 完成。
+
+- `POST /api/v1/access-requests/{id}/grants`：本人送出 `{mode,paths,expires_at?}`；until 需要未來的 RFC 3339 時間。
+- `GET /api/v1/grants`：回 `{items:[...]}`，只列自己參與的授權；過期／已撤銷仍可顯示狀態。
+- `GET /api/v1/grants/{id}/file?path=…`：依原核准路徑下載附件，拒絕符號連結與任何未核准路徑。
+- `DELETE /api/v1/grants/{id}`：擁有者撤銷，重送原撤銷回 204。
+
 ### 管理員存取
 - `AdminQuery`：檢查呼叫者有 `admin.read` → 寫稽核 → 建立或沿用 admin_query 房間 → 經 `AdminRunner.RunAdmin` 以唯讀模式執行被查者的 bot。之後的每個問題與每次檔案瀏覽也寫稽核。
 - `AdminBrowse`、`AdminDownload`、`AdminQuery` 每次都寫稽核，`target_user_id` 是被查者。

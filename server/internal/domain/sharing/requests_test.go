@@ -94,7 +94,7 @@ func newFixture(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
-	if err := db.Migrate(ctx, []store.MigrationSet{sharing.Migrations()}); err != nil {
+	if err := db.Migrate(ctx, []store.MigrationSet{sharing.Migrations(), sharing.MigrationsGrants()}); err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
 	events := bus.New()

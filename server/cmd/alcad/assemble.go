@@ -94,7 +94,11 @@ func Assemble(ctx context.Context, cfg Config, deps Dependencies) (*App, error) 
 		return nil, fmt.Errorf("alcad: 開啟資料庫: %w", err)
 	}
 	app.db = db
-	if err := db.Migrate(ctx, migrationSets()); err != nil {
+	sets := migrationSets()
+	if cfg.EnableFileGrants {
+		sets = append(sets, sharing.MigrationsGrants())
+	}
+	if err := db.Migrate(ctx, sets); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("alcad: 執行遷移: %w", err)
 	}
@@ -177,6 +181,12 @@ func Assemble(ctx context.Context, cfg Config, deps Dependencies) (*App, error) 
 	if err := gateway.RegisterSharing(handler, library, sharingRequests, sharingDecisions); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("alcad: 註冊 sharing 路由: %w", err)
+	}
+	if cfg.EnableFileGrants {
+		if err := gateway.RegisterFileGrants(handler, sharingRequests, library); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("alcad: 註冊檔案授權路由: %w", err)
+		}
 	}
 	app.gateway = handler
 	app.control = control.New(directory, sessions, app, cfg.AdminGID)

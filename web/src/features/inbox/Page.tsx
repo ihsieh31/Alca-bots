@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { AccessRequest, Items, Run, TeamMember } from '../../protocol/types';
 import { IconInbox, location, navigate, useLargeTitle, type PageComponent } from '../../app/router';
+import ExactGrants from './ExactGrants';
 import { request } from '../../sync/client';
 import { cancelRequest, createRequest, decideRequest, describeActionError, downloadDelivery, validateLogicalPath } from '../../sync/actions';
 import { findRun, me, requests, snapshotLoaded } from '../../sync/store';
@@ -434,6 +435,7 @@ const InboxPage: PageComponent = () => {
           ) : null}
         </>
       )}
+      {myId ? <ExactGrants key={myId} myId={myId} all={all} /> : null}
       {creating ? <NewRequestSheet fromRun={fromRun} onClose={() => {
         setCreating(false);
         if (fromRun) navigate('/inbox', { replace: true });
