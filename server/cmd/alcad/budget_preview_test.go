@@ -39,7 +39,8 @@ func TestBudgetAdminPreviewApp(t *testing.T) {
 			path := "/api/v1/admin/budgets/" + owner.ID + "/2026-12"
 			status, _ := requestStatusWithCookie(t, ctx, h, http.MethodGet, path, cookie, nil)
 			if !enabled {
-				if tables != 0 || status != 404 {
+				pendingStatus, _ := requestStatusWithCookie(t, ctx, h, http.MethodGet, path+"/reservations", cookie, nil)
+				if tables != 0 || status != 404 || pendingStatus != 404 {
 					t.Fatalf("default-off table count %d status %d", tables, status)
 				}
 				return
@@ -54,9 +55,20 @@ func TestBudgetAdminPreviewApp(t *testing.T) {
 			if err := ledger.Reserve(ctx, bucket, "local-hold", 100, 80); err != nil {
 				t.Fatal(err)
 			}
+			pendingStatus, pendingRaw := requestStatusWithCookie(t, ctx, h, http.MethodGet, path+"/reservations", cookie, nil)
+			if pendingStatus != 200 || !strings.Contains(string(pendingRaw), `"request_id":"local-hold"`) {
+				t.Fatalf("pending %d %s", pendingStatus, pendingRaw)
+			}
+			if anonymousStatus, _ := requestStatusWithCookie(t, ctx, h, http.MethodGet, path+"/reservations", nil, nil); anonymousStatus != 401 {
+				t.Fatalf("unauthenticated pending status %d", anonymousStatus)
+			}
 			status, raw := requestStatusWithCookie(t, ctx, h, http.MethodPost, path+"/reservations/local-hold/reconcile", cookie, map[string]any{"actual_micros": 30, "evidence": "provider_statement"})
 			if status != 200 || !strings.Contains(string(raw), "budget.reconciled") {
 				t.Fatalf("reconcile %d %s", status, raw)
+			}
+			pendingStatus, pendingRaw = requestStatusWithCookie(t, ctx, h, http.MethodGet, path+"/reservations", cookie, nil)
+			if pendingStatus != 200 || !strings.Contains(string(pendingRaw), `"items":[]`) {
+				t.Fatalf("settled hold listed %d %s", pendingStatus, pendingRaw)
 			}
 			receipts, err := governance.New(app.db, nil).Receipts(ctx, "", 100)
 			if err != nil {

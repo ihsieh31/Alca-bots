@@ -66,6 +66,7 @@ Prices: List / Set
 
 ### 月份報表與對帳
 - M3 組裝透過既有的 Web session、同源檢查和權限 middleware 註冊 `GET /api/v1/admin/budgets/{user}/{month}`，回傳該成員當月的保留額和已結算額（整數微美元）。只有具 `admin.manage` 的登入擁有者可用；管理員與成員不能查詢或對帳。
+- 相同權限可用 `GET /api/v1/admin/budgets/{user}/{month}/reservations?after=<request_id>` 檢視未結算保留額。清單依請求 ID 遞增，每頁最多 50 筆，下一頁沿用 `next_after`；只回傳 ID、報價微美元與 `held` 狀態，不包含提示、憑證或帳單內容。這是可隨結算變動的清單，不是快照；保留中也可能仍有上游作業，不代表可以結算。
 - 核對供應商帳單、確認請求不再執行後，提交 `POST /api/v1/admin/budgets/{user}/{month}/reservations/{id}/reconcile`。明填 `actual_micros` 與證據種類 `provider_statement` 或 `confirmed_not_charged`（後者限零元）；待確認的請求保留原額度。管理入口不會重送或接觸供應商。
 - 結算和包含操作者、對象、原請求 ID、帳期與證據種類的 `budget.reconciled` 收據同一交易。相同操作者重試傳回原收據；與先行結算衝突則保留原結果。收據沿用 governance 的稽核來源。
 - 可在本機設定檔以 `budget_admin_preview = true` 單獨啟用持久報表及對帳端點；預設關閉，未開啟的資料庫不會建立預算表。關閉預覽會移除路由，不會刪除已存在的對帳資料。預覽不接代理、不送出任何付費請求。正式開通前，把結果待核對的工作清單、可核對的供應商識別和操作審查流程接上。

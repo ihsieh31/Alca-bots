@@ -67,6 +67,11 @@ func TestBudgetReconciliationAuthorizationConcurrencyAndDurability(t *testing.T)
 	if w := post("owner", testOrigin, `{"evidence":"confirmed_not_charged"}`); w.Code != 400 {
 		t.Fatalf("missing explicit amount got %d", w.Code)
 	}
+	for _, token := range []string{"member", "member-with-cap", "admin"} {
+		if w := doRequest(env.handler, http.MethodGet, base+"/reservations", testOrigin, token); w.Code != 403 {
+			t.Fatalf("non-owner pending got %d", w.Code)
+		}
+	}
 	var group sync.WaitGroup
 	responses := make(chan *httptest.ResponseRecorder, 2)
 	for range 2 {
