@@ -16,6 +16,8 @@ for name in alcad alca-helper; do
     grep -Fxq 'ConditionPathExists=/etc/alca/linux-host-ready' "$units/$name.service"
 done
 grep -Fxq 'User=_alca' "$units/alcad.service"
+grep -Fxq "OpenFile=/etc/alca/vault.key:alca-vault:read-only" "$units/alcad.service"
+if grep -q "^OpenFile=" "$units"/alca-helper.service "$units"/alca-worker@*.service; then exit 1; fi
 grep -Fxq 'User=root' "$units/alca-helper.service"
 for name in m7test-a m7test-b; do
     file="$units/alca-worker@$name.service"

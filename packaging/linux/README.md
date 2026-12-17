@@ -32,3 +32,11 @@
 - 確認兩個測試單元皆未執行，再由 _alca 執行 `alca-worker-drill lifecycle`。它透過 helper RPC 啟動兩個固定單元，以 worker.status 驗證身分與空閒狀態，檢查 socket 0770 和 UID、GID。等待 115–150 秒觀察兩個 socket 移除，並由核心 pidfd 確認程序退出。之後重新啟動，透過 helper 明確停止並再次確認退出。若操作失敗或逾時，管理者須另確認 systemd 工作與程序狀態。工具不會清除既有檔案或強制終止程序。
 
 只有兩次 prepare、兩次 isolation 和 lifecycle 全部通過才算本演練成功。保留測試主機的去識別結果，結束後由管理者移除演練旗標及合成檔。此演練未涵蓋正式帳號建立、停用、ACL 佈建或金鑰。
+
+## M7 coordinator 金鑰交接（needs-host）
+
+只在支援 OpenFile 的 systemd 系統管理器上使用。為保留 root 擁有的 0400 模式，固定來源選用 /etc/alca/vault.key，僅 alcad.service 設定 `OpenFile=/etc/alca/vault.key:alca-vault:read-only`。此路徑不能從 TOML、命令列或環境變數重設。管理者須另外授權並提供 32 個原始位元組，不含換行。套件不提供、建立或搬移金鑰。禁止使用群組可讀模式來排除錯誤。
+
+- _alca 必須能穿越 /etc/alca 並查驗中繼資料。各層目錄須由 root 擁有、群組及其他人不可寫。拒絕符號連結、額外硬連結、特殊檔案、模式或長度不符的來源。
+- coordinator 僅接受本程序的唯一 systemd 描述符（fd 3、名稱 alca-vault），設定 close-on-exec，檢查唯讀狀態並與固定路徑核對。描述符無法驗證時啟動失敗，不回退到檔案直讀或生成新金鑰。執行期間變更檔案會使後續使用失敗。
+- test-runtime.sh 使用暫存合成資料測試子程序描述符、vault 加解密、變更與拒絕案例。這些測試沒有使用 root 或讀取主機金鑰。仍須由管理者在隔離主機使用測試金鑰驗證 PID 1 的描述符傳遞、服務身分、權限隔離與重啟。未提供金鑰輪替或還原功能。

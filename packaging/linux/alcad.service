@@ -10,6 +10,7 @@ Type=exec
 User=_alca
 Group=_alca
 UMask=0077
+OpenFile=/etc/alca/vault.key:alca-vault:read-only
 ExecStartPre=/usr/bin/test -S /run/alca/helper.sock
 ExecStart=/usr/libexec/alca/alcad serve -config /etc/alca/alca.toml
 Restart=on-failure

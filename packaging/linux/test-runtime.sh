@@ -17,4 +17,4 @@ if "$tmp/alcad" worker -member fixture -config "$tmp/alternate.toml" 2>"$tmp/err
     exit 1
 fi
 grep -Fq 'linux: expected /etc/alca/alca.toml' "$tmp/err"
-go test -count=1 -tags alca_m7 -run '^TestLinux' -v ./cmd/alcad ./internal/foundation/host ./internal/edge/control ./cmd/alca-worker-drill
+go test -count=1 -tags alca_m7 -run '^TestLinux' -v ./cmd/alcad ./internal/foundation/host ./internal/edge/control ./cmd/alca-worker-drill ./internal/foundation/vault

@@ -11,7 +11,6 @@ import (
 
 	"github.com/ihsieh31/alca-bots/server/internal/edge/gateway/static"
 	"github.com/ihsieh31/alca-bots/server/internal/foundation/host"
-	"github.com/ihsieh31/alca-bots/server/internal/foundation/vault"
 )
 
 func main() {
@@ -80,13 +79,18 @@ func runServe(ctx context.Context, configPath string) error {
 	if err != nil {
 		return fmt.Errorf("讀取嵌入網頁: %w", err)
 	}
+	keys, closeKeys, err := coordinatorKeys(cfg)
+	if err != nil {
+		return err
+	}
+	defer closeKeys()
 	accounts := host.NewAccounts(cfg.HelperSocket)
 	workers, logins := host.NewWorkers(accounts, cfg.ServiceUID, "m1")
 	deps := Dependencies{
 		Accounts: accounts,
 		Workers:  workers,
 		Logins:   logins,
-		Keys:     vault.NewKeychain("dev.alca.alcad", "master"),
+		Keys:     keys,
 		FS:       host.NewFS(),
 		Static:   staticRoot,
 	}
