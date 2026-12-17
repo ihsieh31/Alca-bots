@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/ihsieh31/alca-bots/server/internal/domain/contextpack"
 	"github.com/ihsieh31/alca-bots/server/internal/domain/engine"
@@ -553,4 +554,67 @@ func TestGetRunCrossOwnerNotFound(t *testing.T) {
 	}
 	_, err = fixture.life.GetRun(fixture.ctx, protocol.Principal{UserID: ownerB}, run.ID)
 	requireProtocolError(t, err, "not_found")
+}
+
+type cancelBlockingEngine struct {
+	stubEngine
+	started chan struct{}
+	stopped chan struct{}
+	once    sync.Once
+}
+
+func (e *cancelBlockingEngine) Start(context.Context, engine.RunSpec) (engine.Run, error) {
+	close(e.started)
+	return e, nil
+}
+
+func (e *cancelBlockingEngine) Events() <-chan protocol.AttemptEvent { return nil }
+
+func (e *cancelBlockingEngine) Wait() (engine.Result, error) {
+	<-e.stopped
+	return engine.Result{Status: "completed", FinalText: "late result"}, nil
+}
+
+func (e *cancelBlockingEngine) Interrupt() error {
+	e.once.Do(func() { close(e.stopped) })
+	return nil
+}
+
+func (e *cancelBlockingEngine) EnsureStopped(context.Context, protocol.User, string, string) error {
+	return e.Interrupt()
+}
+
+func TestCancelInterruptsActiveWorkerWithoutWaitingForFinal(t *testing.T) {
+	f := newLifecycleFixture(t)
+	engine := &cancelBlockingEngine{started: make(chan struct{}), stopped: make(chan struct{})}
+	life := orchestrator.NewLifecycle(f.repo, f.users, stubBots{}, f.msgs, stubBuilder{}, engine, f.policies, nil)
+	t.Cleanup(func() { _ = life.Close(context.Background()) })
+	t.Cleanup(func() { _ = engine.Interrupt() })
+	run := f.queuedRun(t)
+	ctx, cancel := context.WithTimeout(f.ctx, 3*time.Second)
+	defer cancel()
+	executed := make(chan error, 1)
+	go func() { executed <- life.Execute(ctx, run) }()
+	select {
+	case <-engine.started:
+	case <-ctx.Done():
+		t.Fatal("engine did not start")
+	}
+	cancelled := make(chan error, 1)
+	go func() { _, err := life.Cancel(ctx, protocol.Principal{UserID: ownerA}, run.ID); cancelled <- err }()
+	select {
+	case err := <-cancelled:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal("cancel waited for the active engine to finish")
+	}
+	if err := <-executed; err != nil {
+		t.Fatal(err)
+	}
+	requireRunState(t, f, ownerA, run.ID, protocol.RunCancelled)
+	if f.msgs.postCount() != 0 {
+		t.Fatal("late result published after cancellation")
+	}
 }
