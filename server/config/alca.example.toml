@@ -7,3 +7,6 @@ helper_socket = "/var/run/alca/helper.sock"
 service_uid = 501
 max_concurrent_runs = 6
 shutdown_seconds = 30
+
+# Explicit M4 opt-in. Default M1 does not install or expose reusable grants.
+enable_file_grants = false

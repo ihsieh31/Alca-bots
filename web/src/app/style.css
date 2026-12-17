@@ -2683,3 +2683,6 @@ button.list-item:active {
 }
 
 .room-history { display: grid; justify-items: center; gap: .4rem; padding: .5rem 0; }
+.grant-paths { padding-inline-start: 1.4rem; overflow-wrap: anywhere; }
+.grant-paths li { margin-block: .45rem; }
+.grant-paths li button { margin-inline-start: .5rem; }
