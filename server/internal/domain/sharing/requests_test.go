@@ -76,6 +76,7 @@ func (r *eventRecorder) count(eventType bus.EventType) int {
 }
 
 type fixture struct {
+	dbPath    string
 	ctx       context.Context
 	cancel    context.CancelFunc
 	db        *store.DB
@@ -90,7 +91,8 @@ type fixture struct {
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	db, err := store.Open(filepath.Join(t.TempDir(), "db", "alca.sqlite"), store.Options{})
+	dbPath := filepath.Join(t.TempDir(), "db", "alca.sqlite")
+	db, err := store.Open(dbPath, store.Options{})
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -110,7 +112,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatalf("subscribe: %v", err)
 	}
 	fx := &fixture{
-		ctx: ctx, cancel: cancel, db: db, bus: events, users: users, runs: runs,
+		ctx: ctx, cancel: cancel, db: db, dbPath: dbPath, bus: events, users: users, runs: runs,
 		requests:  sharing.NewRequests(db, users, runs, events.For("sharing")),
 		publisher: events.For("gateway"),
 		recorder:  recorder,

@@ -127,14 +127,25 @@ func TestPriceCatalogPreviewAppReopen(t *testing.T) {
 	by := protocol.Principal{UserID: "owner", Role: "owner", Capabilities: []string{governance.BudgetAdminCapability}}
 	key := governance.PriceKey{Provider: "fixture", Model: "model"}
 	rate := governance.TokenRates{Input: 1, Output: 2, Cached: 3}
-	if err := governance.NewPriceCatalog(a.db).Set(ctx, by, key, rate); err != nil {
-		t.Fatal(err)
+	cookie := pairDevice(t, ctx, a.Handler(), bootstrapOwner(t, ctx, a))
+	const path = "/api/v1/admin/draft-rates?provider=fixture&model=model"
+	body := map[string]string{"input": "1", "output": "2", "cached": "3", "acknowledge": "local_forecast_only"}
+	if code, raw := requestStatusWithCookie(t, ctx, a.Handler(), "PUT", path, cookie, body); code != 200 {
+		t.Fatalf("write %d %s", code, raw)
 	}
 	closeApp(a)
 	a = boot(false)
 	checkTables(a, 1)
+	for method, want := range map[string]int{"GET": 404, "PUT": 405} {
+		if code, raw := requestStatusWithCookie(t, ctx, a.Handler(), method, path, cookie, body); code != want || strings.Contains(string(raw), "draft_rate_not_configured") {
+			t.Fatalf("disabled %s %d %s", method, code, raw)
+		}
+	}
 	closeApp(a)
 	a = boot(true)
+	if code, raw := requestStatusWithCookie(t, ctx, a.Handler(), "GET", path, cookie, nil); code != 200 || !strings.Contains(string(raw), `"cached":"3"`) {
+		t.Fatalf("reopen %d %s", code, raw)
+	}
 	if got, err := governance.NewPriceCatalog(a.db).Get(ctx, by, key); err != nil || got != rate {
 		t.Fatalf("catalog rate=%+v want=%+v err=%v", got, rate, err)
 	}

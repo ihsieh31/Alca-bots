@@ -108,3 +108,72 @@ test('owner lists holds, retries a page error, stops on an empty page and resets
   expect(paths.filter((path) => path.endsWith('?after=run%3A49'))).toHaveLength(2);
   expect(paths.at(-1)).toBe('/api/v1/admin/budgets/u-b/2026-01/reservations');
 });
+
+test('an older budget host hides draft rates without hiding balances', async ({ page }) => {
+  const world = new MockWorld();
+  seedTeam(world);
+  await mount(page, world, 'u-a');
+  await page.route(base, (route) => route.fulfill({ json: { settled_micros: 1, reserved_micros: 0 } }));
+  let seenRates = 0;
+  await page.route('**/api/v1/admin/draft-rates?**', (route) => {
+    expect(route.request().method()).toBe('GET');
+    seenRates++;
+    return route.fulfill({ status: 404, json: errorBody('not_found') });
+  });
+  await page.goto('/admin');
+  const editor = page.getByRole('region', { name: '本機預估費率' });
+  await expect(editor.getByRole('button', { name: '儲存本機費率' })).toHaveCount(0);
+  await editor.getByLabel('供應商').fill('fixture');
+  await editor.getByLabel('模型').fill('a-model');
+  expect(seenRates).toBe(0);
+  await editor.getByRole('button', { name: '查詢費率' }).click();
+  await expect(page.getByText('USD 0.000001')).toBeVisible();
+  await expect(page.getByRole('region', { name: '本機預估費率' })).toHaveCount(0);
+});
+
+test('owner explicitly saves exact local forecast rates and reloads them', async ({ page }) => {
+  const world = new MockWorld();
+  seedTeam(world);
+  await mount(page, world, 'u-a');
+  await page.route(base, (route) => route.fulfill({ json: { settled_micros: 1, reserved_micros: 0 } }));
+  let saved: { input: string; output: string; cached: string; acknowledge: string } | undefined;
+  let writes = 0;
+  await page.route(/\/api\/v1\/admin\/draft-rates(?:\?|$)/, (route) => {
+    const req = route.request();
+    const params = new URL(req.url()).searchParams;
+    const provider = params.get('provider');
+    const model = params.get('model');
+    if (!provider || !model) return route.fulfill({ status: 400, json: errorBody('invalid_request') });
+    expect([provider, model]).toEqual(['local vendor', 'model/v1']);
+    if (req.method() === 'PUT') { writes++; saved = req.postDataJSON(); }
+    if (!saved) return route.fulfill({ status: 404, json: errorBody('draft_rate_not_configured') });
+    return route.fulfill({ json: { ...saved, provider, model, unit: 'microdollars_per_million_tokens', scope: 'local_forecast_only' } });
+  });
+  async function lookup() {
+    const editor = page.getByRole('region', { name: '本機預估費率' });
+    await editor.getByLabel('供應商').fill('local vendor');
+    await editor.getByLabel('模型').fill('model/v1');
+    await editor.getByRole('button', { name: '查詢費率' }).click();
+    return editor;
+  }
+  await page.goto('/admin');
+  const editor = await lookup();
+  await expect(editor.getByText('尚未設定費率', { exact: false })).toBeVisible();
+  const save = editor.getByRole('button', { name: '儲存本機費率' });
+  await expect(save).toBeDisabled();
+  await editor.getByLabel('輸出費率').fill('0');
+  await editor.getByLabel('快取費率').fill('7');
+  for (const invalid of ['01', '-1', '1.2', '1e1', '9223372036854775808']) {
+    await editor.getByLabel('輸入費率').fill(invalid);
+    await expect(save).toBeDisabled();
+  }
+  await editor.getByLabel('輸入費率').fill('9223372036854775807');
+  expect(writes).toBe(0);
+  await save.click();
+  await expect(editor.getByText('已儲存本機預估費率。')).toBeVisible();
+  expect(saved).toEqual({ input: '9223372036854775807', output: '0', cached: '7', acknowledge: 'local_forecast_only' });
+  await page.reload();
+  const reopened = await lookup();
+  await expect(reopened.getByLabel('輸入費率')).toHaveValue('9223372036854775807');
+  expect(writes).toBe(1);
+});
