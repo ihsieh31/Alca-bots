@@ -164,3 +164,14 @@ M1 不實作本節，M5 加入。啟用事件重播後可協商 WebSocket；瀏�
 ## 客戶端相容
 - 伺服器在 `/me` 回傳 `min_client_version`；客戶端版本較舊時顯示更新提示。
 - 客戶端忽略不認得的事件與欄位。
+
+## M2 群組 HTTP 預覽
+
+在隔離的測試資料目錄以 `group_preview = true` 啟動 coordinator。原本的同源裝置登入和能力檢查仍適用。
+
+- `GET /api/v1/preview/bots`（`bot.manage`）：回傳本人的活動 bot，格式為 `{items: Bot[]}`。
+- `POST /api/v1/preview/bots`（`bot.manage`）：提交 `{name, specialty?}`，回傳建立的專職 `Bot`。
+- `POST /api/v1/group-rooms`（`room.post`）：提交 `{client_id, title, workspace_version?, lead_bot_id?, bot_ids}`，回傳 `Room`；類型為 `group`。省略負責 bot 時用主 bot。
+- 使用既有房間訊息與 runs 路由送訊息、讀歷史和查執行狀態；bot 最終訊息只會轉交給明確 @ 的活動成員。
+
+這個預覽的測試由真 HTTP handler、真 SQLite、版本快照與具腳本的引擎介面替身構成。預覽沒有群組畫面、團隊政策編輯、專職 bot 編輯或分派批次 UI；正式 M2 仍需加入這些接點並完成真機驗收。預覽資料庫有群組時維持相同開關，或用另一個目錄啟動 M1，避免舊排程器誤處理群組。

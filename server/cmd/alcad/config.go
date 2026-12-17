@@ -24,6 +24,7 @@ type Config struct {
 	AdminGID        uint32
 	GlobalLimit     int
 	ShutdownSeconds int
+	GroupPreview    bool
 }
 
 type configFile struct {
@@ -36,6 +37,7 @@ type configFile struct {
 	AdminGID          uint64 `toml:"admin_gid"`
 	MaxConcurrentRuns int    `toml:"max_concurrent_runs"`
 	ShutdownSeconds   int    `toml:"shutdown_seconds"`
+	GroupPreview      bool   `toml:"group_preview"`
 }
 
 func loadConfig(path string) (Config, error) {
@@ -63,6 +65,7 @@ func configFromFile(raw configFile) (Config, error) {
 		ClaudeBin:       strings.TrimSpace(raw.ClaudeBin),
 		GlobalLimit:     raw.MaxConcurrentRuns,
 		ShutdownSeconds: raw.ShutdownSeconds,
+		GroupPreview:    raw.GroupPreview,
 	}
 	if raw.ServiceUID > uint64(^uint32(0)) || raw.AdminGID > uint64(^uint32(0)) {
 		return Config{}, errors.New("service_uid 與 admin_gid 必須是 32 位元無號整數")

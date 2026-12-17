@@ -381,3 +381,24 @@ func (g *Groups) Responders(ctx context.Context, owner, roomID, messageID string
 	}
 	return RoomResponderIDs(room, message.message(), ids, message.Mentions), nil
 }
+
+// ContainsGroupRooms prevents loading a preview database into an M1-only
+// process whose scheduler is deliberately unaware of persisted group work.
+func (s *Service) ContainsGroupRooms(ctx context.Context) (bool, error) {
+	var present bool
+	err := s.db.Read(ctx).QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM messaging_rooms WHERE kind='group')`).Scan(&present)
+	return present, err
+}
+
+// CanRun checks the latest room membership and owner-scoped active catalogue
+// immediately before the M2 coordinator starts a run.
+func (g *Groups) CanRun(ctx context.Context, owner, roomID, botID string) (bool, error) {
+	if _, err := requireGroup(ctx, g.service.db.Read(ctx), owner, roomID); err != nil {
+		return false, err
+	}
+	targets, err := g.targets(ctx, g.service.db.Read(ctx), owner, roomID)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(targets, func(t MentionTarget) bool { return t.ID == botID }), nil
+}
