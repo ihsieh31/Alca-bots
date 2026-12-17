@@ -86,3 +86,55 @@ func TestTokenCostRoundingAndBounds(t *testing.T) {
 		}
 	}
 }
+
+func TestPriceEstimateSnapshotAndGate(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(filepath.Join(t.TempDir(), "estimate.db"), store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.Migrate(ctx, []store.MigrationSet{Migrations(), BudgetMigrations(), PriceMigrations()}); err != nil {
+		t.Fatal(err)
+	}
+	c := NewPriceCatalog(db)
+	owner := protocol.Principal{UserID: "owner", Role: "owner", Capabilities: []string{BudgetAdminCapability}}
+	key := PriceKey{"fixture", "model"}
+	counts := TokenCounts{1, 2, 3}
+	if got, err := c.Estimate(ctx, owner, key, counts); !errors.Is(err, ErrPriceUnknown) || got != (PriceEstimate{}) {
+		t.Fatalf("missing: %+v %v", got, err)
+	}
+	first := TokenRates{999999, 2, 3}
+	if err := c.Set(ctx, owner, key, first); err != nil {
+		t.Fatal(err)
+	}
+	for _, by := range []protocol.Principal{
+		{UserID: "owner", Role: "owner"},
+		{UserID: "admin", Role: "admin", Capabilities: owner.Capabilities},
+	} {
+		got, err := c.Estimate(ctx, by, key, counts)
+		var denied *protocol.Error
+		if !errors.As(err, &denied) || denied.Code != "forbidden" || got != (PriceEstimate{}) {
+			t.Fatalf("gate: %+v %v", got, err)
+		}
+	}
+	if got, err := c.Estimate(ctx, owner, key, TokenCounts{Input: -1}); !errors.Is(err, ErrInvalidBudget) || got != (PriceEstimate{}) {
+		t.Fatalf("invalid: %+v %v", got, err)
+	}
+	old, err := c.Estimate(ctx, owner, key, counts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := TokenRates{1000000, 2000000, 3000000}
+	if err := c.Set(ctx, owner, key, second); err != nil {
+		t.Fatal(err)
+	}
+	current, err := c.Estimate(ctx, owner, key, counts)
+	if err != nil || current != (PriceEstimate{key, second, counts, 14}) {
+		t.Fatalf("current: %+v %v", current, err)
+	}
+	// 1,000,012 millionths of a microdollar rounds up once to 2.
+	if old != (PriceEstimate{key, first, counts, 2}) {
+		t.Fatalf("old: %+v", old)
+	}
+}
