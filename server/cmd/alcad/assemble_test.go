@@ -519,30 +519,33 @@ func TestSQLiteEndToEndReply(t *testing.T) {
 		defer engineService.mu.Unlock()
 		return engineService.run != nil
 	})
+	// History and run finalization commit separately. Require both views to
+	// converge on the exact same reply, rather than comparing different instants.
 	waitFor(t, 10*time.Second, func() bool {
 		history := requestJSON(t, ctx, handler, http.MethodGet,
 			"/api/v1/rooms/"+roomRecord.ID+"/messages", cookie, nil)
 		var messages protocol.Items[protocol.Message]
 		if err := json.Unmarshal(history, &messages); err != nil {
-			return false
+			t.Fatalf("讀取訊息歷史: %s (%v)", history, err)
 		}
+		var finalID string
 		for _, message := range messages.Items {
 			if message.AuthorKind == "bot" && message.Text == testFinalAnswer {
-				return true
+				if finalID != "" || message.ID == "" {
+					t.Fatalf("最終回覆應只有一則且具有識別碼: %+v", messages.Items)
+				}
+				finalID = message.ID
 			}
 		}
-		return false
+		runsRaw := requestJSON(t, ctx, handler, http.MethodGet,
+			"/api/v1/runs?room_id="+roomRecord.ID, cookie, nil)
+		var runs protocol.Items[protocol.Run]
+		if err := json.Unmarshal(runsRaw, &runs); err != nil || len(runs.Items) != 1 {
+			t.Fatalf("run 數量不正確: %s (%v)", runsRaw, err)
+		}
+		return finalID != "" && runs.Items[0].State == protocol.RunCompleted &&
+			runs.Items[0].FinalMessageID == finalID
 	})
-
-	runsRaw := requestJSON(t, ctx, handler, http.MethodGet,
-		"/api/v1/runs?room_id="+roomRecord.ID, cookie, nil)
-	var runs protocol.Items[protocol.Run]
-	if err := json.Unmarshal(runsRaw, &runs); err != nil || len(runs.Items) != 1 {
-		t.Fatalf("run 數量不正確: %s (%v)", runsRaw, err)
-	}
-	if runs.Items[0].State != protocol.RunCompleted || runs.Items[0].FinalMessageID == "" {
-		t.Fatalf("run 未送達最終回覆: %+v", runs.Items[0])
-	}
 }
 
 func TestPersonaReadyImmediatelyAfterCreateUser(t *testing.T) {
@@ -657,4 +660,4 @@ var _ fs.FS = staticFS()
 var _ = store.Options{}
 
 // 應用層測試替換 OS ACL；真 uid 與讀寫隔離由 hosttests 驗證。
-func (fakeFS) MemberAccess(context.Context,string,uint32,bool)error {return nil}
+func (fakeFS) MemberAccess(context.Context, string, uint32, bool) error { return nil }

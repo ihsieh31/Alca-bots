@@ -134,7 +134,9 @@ test('testReturnToSourceRunWithoutPreloadedRun', async ({ page }) => {
   world.requests.push({
     id: 'ar1',
     requester_user_id: 'u-a',
+    requester_name: 'Alice',
     owner_user_id: 'u-b',
+    owner_name: 'Bob',
     description: '第四季財報 PDF',
     reason: '做 Q4 簡報',
     source_run_id: 'run-a',

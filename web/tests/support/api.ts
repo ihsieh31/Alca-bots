@@ -122,7 +122,7 @@ export class MockWorld {
   }
 
   addRoom(owner: string, id: string, title: string): Room {
-    const room: Room = { id, owner_id: owner, kind: 'direct', title, workspace_version: 'wv1', last_seq: 0 };
+    const room: Room = { id, owner_id: owner, kind: 'direct', title, workspace_version: 'wv1', last_seq: 0, last_message: null, bot_name: '主 bot', active_run: null };
     this.rooms.push(room);
     this.messages[id] = [];
     return room;
@@ -350,7 +350,9 @@ export class MockWorld {
           const created: AccessRequest = {
             id: this.nextId('ar'),
             requester_user_id: userId,
+            requester_name: me.display_name,
             owner_user_id: String(input.owner_user_id ?? ''),
+            owner_name: this.user(String(input.owner_user_id ?? ''))?.display_name ?? '',
             description: String(input.description ?? ''),
             reason: String(input.reason ?? ''),
             source_run_id: input.source_run_id ? String(input.source_run_id) : undefined,

@@ -68,6 +68,7 @@ func (fake *fakeAccounts) StopWorker(context.Context, string) error       { retu
 type subscriber struct {
 	mu     sync.Mutex
 	events []bus.Event
+	drain  func(context.Context) error
 }
 
 func (s *subscriber) collect(_ context.Context, event bus.Event) {
@@ -97,7 +98,7 @@ func newHarness(t *testing.T) (*identity.Directory, *store.DB, *fakeAccounts, *s
 	}
 	identityBus := bus.New()
 	client := identityBus.For("identity")
-	observed := &subscriber{}
+	observed := &subscriber{drain: identityBus.Close}
 	if _, err := identityBus.For("orchestrator").Subscribe(
 		[]bus.EventType{bus.UserDisabled}, observed.collect, bus.SubOptions{Capacity: 16},
 	); err != nil {
@@ -111,6 +112,7 @@ func newHarness(t *testing.T) (*identity.Directory, *store.DB, *fakeAccounts, *s
 	accounts := newFakeAccounts()
 	directory := identity.NewDirectory(db, accounts, client, nil)
 	t.Cleanup(func() {
+		_ = identityBus.Close(context.Background())
 		_ = db.Close()
 	})
 	return directory, db, accounts, observed
@@ -213,10 +215,14 @@ func TestOwnerCreatedOnce(t *testing.T) {
 	if other.ID != "" {
 		t.Fatalf("失敗時不應回傳使用者: %+v", other)
 	}
+	// Drain the asynchronous subscriber before counting, so neither a late event
+	// nor a duplicate can hide behind scheduling.
+	if err := events.drain(ctx); err != nil {
+		t.Fatalf("等待事件處理完畢: %v", err)
+	}
 	if got := events.types(); len(got) != 1 || got[0] != bus.UserCreated {
 		t.Fatalf("user.created 應只發一次: %v", got)
 	}
-	waitForEvents(t, events, 1)
 }
 
 func TestProvisionRetrySameUID(t *testing.T) {
