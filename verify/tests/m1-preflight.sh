@@ -8,6 +8,9 @@ repo_root="$(cd "$verify_dir/.." && pwd -P)"
 work_dir="$(mktemp -d "${TMPDIR:-/tmp}/alca-m1-test.XXXXXX")"
 trap 'rm -rf "$work_dir"' EXIT
 
+# Never inherit a deployment or invoke the real host test suite.
+unset ALCA_HOST_HELPER ALCA_HOST_CONTROL ALCA_HOST_ORIGIN ALCA_HOST_SESSIONS_FILE
+unset ALCA_HOST_EVIDENCE_DIR ALCA_HOST_SERVICE_UID ALCA_M1_GO
 pass_count=0
 fail_count=0
 
@@ -87,6 +90,8 @@ test_missing_phone_info() {
 
 test_no_sudo_or_login_executed() {
   make_command_log
+  write_stub go 'printf "%s\n" "$*" >> "$ALCA_TEST_COMMAND_LOG"'
+  mkdir -p "$work_dir/no-login"
   : > "$work_dir/commands.log"
   if PATH="$work_dir:$PATH" ALCA_TEST_MODE=block-sudo \
     ALCA_TEST_COMMAND_LOG="$work_dir/commands.log" \
@@ -99,7 +104,7 @@ test_no_sudo_or_login_executed() {
   : > "$work_dir/commands.log"
   if PATH="$work_dir:$PATH" ALCA_TEST_MODE=block-login \
     ALCA_TEST_COMMAND_LOG="$work_dir/commands.log" \
-    ALCA_RUN_DIR="$work_dir/no-login" bash "$verify_dir/m1/check.sh" H1 > "$sample_log" 2>&1; then
+    ALCA_RUN_DIR="$work_dir/no-login" bash "$verify_dir/m1/check.sh" H1 > "$sample_log" 2>&1 && grep -Fq 'TestHostH1ProvisionRecovery' "$work_dir/commands.log"; then
     pass test_check_dispatch_uses_replacement_go
   else
     fail test_check_dispatch_uses_replacement_go "check.sh 應照 ALCA_M1_GO 替身分派"
@@ -129,8 +134,30 @@ test_fail_not_reclassified_as_info() {
   fi
 }
 
+test_populated_inputs_do_not_mask_blockers() {
+  local bundle="$work_dir/synthetic" name
+  mkdir -p "$bundle"
+  # Populate every required filename discovered by the missing-phone fixture.
+  while read -r name; do
+    printf 'fixture only\n' > "$bundle/$name"
+  done < <(sed -n 's/^RESULT	PHONE	INFO	缺人工證據 \([a-z0-9.-]*\)；.*/\1/p' "$work_dir/missing-phone.log")
+  sample_log="$work_dir/blocked.log"
+  ALCA_HOST_CONTROL="$work_dir/no-control" ALCA_HOST_HELPER="$work_dir/no-helper" \
+    ALCA_HOST_ORIGIN=https://fixture.invalid ALCA_HOST_SERVICE_UID=0 \
+    ALCA_HOST_SESSIONS_FILE="$work_dir/no-session" ALCA_HOST_EVIDENCE_DIR="$bundle" \
+    ALCA_RUN_DIR="$work_dir/blocked" bash "$verify_dir/m1/preflight.sh" > "$sample_log" 2>&1
+  if ! check_stub_says '缺人工證據' && check_stub_says 'ALCA_HOST_SERVICE_UID 須為' \
+    && check_stub_says '缺少一般工作階段檔' && check_stub_says '前置未齊' \
+    && ! check_stub_says '前置檢查未發現缺項'; then
+    pass test_populated_inputs_do_not_mask_blockers
+  else
+    fail test_populated_inputs_do_not_mask_blockers "有前置錯誤時不能宣稱已就緒"
+  fi
+}
+
 test_missing_helper_info
 test_missing_phone_info
+test_populated_inputs_do_not_mask_blockers
 test_no_sudo_or_login_executed
 test_fail_not_reclassified_as_info
 
