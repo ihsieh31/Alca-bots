@@ -326,7 +326,18 @@ func (g *Groups) PostFinal(ctx context.Context, owner, room, run, bot, text stri
 	if _, err := requireGroup(ctx, g.service.db.Read(ctx), owner, room); err != nil {
 		return protocol.Message{}, err
 	}
-	return g.service.postFinal(ctx, owner, room, run, bot, text, g.resolve)
+	return g.service.postFinal(ctx, owner, room, run, bot, text, g.resolve, "")
+}
+
+// PostFinalFromTrigger keeps a group reply on the immutable trigger version.
+func (g *Groups) PostFinalFromTrigger(ctx context.Context, owner, room, run, bot, text, trigger string) (protocol.Message, error) {
+	if trigger == "" {
+		return protocol.Message{}, ErrNotFound
+	}
+	if _, err := requireGroup(ctx, g.service.db.Read(ctx), owner, room); err != nil {
+		return protocol.Message{}, err
+	}
+	return g.service.postFinal(ctx, owner, room, run, bot, text, g.resolve, trigger)
 }
 
 // Responders is the M2 scheduler entry point. Ordinary M1 rooms keep their

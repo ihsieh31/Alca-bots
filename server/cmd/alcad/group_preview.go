@@ -49,7 +49,14 @@ func (g *groupPreview) PostFinal(ctx context.Context, owner, roomID, run, bot, t
 		return protocol.Message{}, err
 	}
 	if room.Kind == "group" {
-		return g.groups.PostFinal(ctx, owner, roomID, run, bot, text)
+		source, err := g.runs.Get(ctx, owner, run)
+		if err != nil {
+			return protocol.Message{}, err
+		}
+		if source.RoomID != roomID || source.BotID != bot {
+			return protocol.Message{}, orchestrator.ErrNotFound
+		}
+		return g.groups.PostFinalFromTrigger(ctx, owner, roomID, run, bot, text, source.TriggerMessageID)
 	}
 	return g.Service.PostFinal(ctx, owner, roomID, run, bot, text)
 }

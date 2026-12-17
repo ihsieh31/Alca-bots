@@ -399,10 +399,10 @@ func (s *Service) Responders(ctx context.Context, ownerID, roomID, messageID str
 
 // PostFinal 以固定鍵 run:<id>:final 寫入 bot 最終回覆；同鍵同內容重送回原訊息。
 func (s *Service) PostFinal(ctx context.Context, ownerID, roomID, runID, botID, text string) (protocol.Message, error) {
-	return s.postFinal(ctx, ownerID, roomID, runID, botID, text, nil)
+	return s.postFinal(ctx, ownerID, roomID, runID, botID, text, nil, "")
 }
 
-func (s *Service) postFinal(ctx context.Context, ownerID, roomID, runID, botID, text string, resolve mentionResolver) (protocol.Message, error) {
+func (s *Service) postFinal(ctx context.Context, ownerID, roomID, runID, botID, text string, resolve mentionResolver, triggerID string) (protocol.Message, error) {
 	if strings.TrimSpace(ownerID) == "" || strings.TrimSpace(roomID) == "" || strings.TrimSpace(runID) == "" || strings.TrimSpace(botID) == "" {
 		return protocol.Message{}, fmt.Errorf("%w: 缺少最終回覆必要欄位", ErrInvalidRequest)
 	}
@@ -452,6 +452,20 @@ func (s *Service) postFinal(ctx context.Context, ownerID, roomID, runID, botID, 
 		if room.Kind == "group" && resolve == nil {
 			return ErrNotFound
 		}
+		version := room.WorkspaceVersion
+		if triggerID != "" {
+			trigger, err := messageByID(ctx, tx, ownerID, roomID, triggerID)
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrNotFound
+			}
+			if err != nil {
+				return err
+			}
+			if trigger.WorkspaceVersion == "" {
+				return ErrNotFound
+			}
+			version = trigger.WorkspaceVersion
+		}
 		mentions := []string{}
 		if resolve != nil {
 			mentions, err = resolve(ctx, tx, room, botID, text)
@@ -476,7 +490,7 @@ func (s *Service) postFinal(ctx context.Context, ownerID, roomID, runID, botID, 
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO messaging_messages(id, owner_user_id, room_id, seq, client_id, author_kind, author_id, kind, body_json, mentions_json, run_id, chain_id, workspace_version, request_hash, created_at, edited_at)
 			VALUES(?, ?, ?, ?, ?, 'bot', ?, 'text', ?, ?, ?, NULL, ?, ?, ?, NULL)`,
-			messageID, ownerID, roomID, seq, clientID, botID, string(bodyJSON), string(mentionsJSON), runID, room.WorkspaceVersion, requestHash, now.Format(time.RFC3339),
+			messageID, ownerID, roomID, seq, clientID, botID, string(bodyJSON), string(mentionsJSON), runID, version, requestHash, now.Format(time.RFC3339),
 		); err != nil {
 			return fmt.Errorf("messaging: 寫入最終回覆: %w", err)
 		}
@@ -491,7 +505,7 @@ func (s *Service) postFinal(ctx context.Context, ownerID, roomID, runID, botID, 
 			Text:             text,
 			Mentions:         mentions,
 			RunID:            runID,
-			WorkspaceVersion: room.WorkspaceVersion,
+			WorkspaceVersion: version,
 			Seq:              seq,
 			RequestHash:      requestHash,
 			CreatedAt:        now,

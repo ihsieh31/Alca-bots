@@ -453,3 +453,80 @@ func TestGroupTaskLifecycleAfterRestart(t *testing.T) {
 		})
 	}
 }
+
+type groupVersionEngine struct {
+	*testEngine
+	first *engineGate
+}
+
+func (e groupVersionEngine) Start(_ context.Context, spec engine.RunSpec) (engine.Run, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	run := &testEngineRun{events: make(chan protocol.AttemptEvent), result: engine.Result{FinalText: "完成"}}
+	if len(e.starts) == 0 {
+		run.doneGate = e.first
+		run.result.FinalText = "@研究員 繼續同一版"
+	}
+	e.starts = append(e.starts, spec)
+	return run, nil
+}
+
+func TestGroupHandoffKeepsOriginalWorkspace(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cfg := testConfig(t, "group-workspace")
+	cfg.GroupPreview = true
+	base := &testEngine{plan: engine.EnginePlan{Engine: "claude-code", Model: "claude-sonnet-4", CredentialID: "cred_own_claude_sub", Source: "own_claude_sub"}}
+	gate := &engineGate{}
+	deps := testDeps(cfg, &recordingLogins{}, groupVersionEngine{base, gate})
+	deps.FS = e2eFS{}
+	app, err := Assemble(ctx, cfg, deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close(ctx)
+	defer gate.open()
+	handler := app.Handler()
+	cookie := pairDevice(t, ctx, handler, bootstrapOwner(t, ctx, app))
+	owner, err := app.directory.Owner(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := &e2eEnv{app: app, cfg: cfg, engine: base, handler: handler, cookie: cookie, user: owner}
+	a := freezeE2EVersion(t, ctx, env, "first version")
+	b := freezeE2EVersion(t, ctx, env, "second version")
+	var worker protocol.Bot
+	if err := json.Unmarshal(env.request(t, ctx, http.MethodPost, "/api/v1/preview/bots", map[string]any{"name": "研究員"}), &worker); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(env.request(t, ctx, http.MethodPost, "/api/v1/group-rooms", map[string]any{"client_id": "workspace-group", "title": "workspace", "bot_ids": []string{worker.ID}, "workspace_version": a.Version}), &env.room); err != nil {
+		t.Fatal(err)
+	}
+	scan := func() {
+		if err := app.scheduler.Scan(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env.postMessage(t, ctx, "start-a", "先在 A 開始", "")
+	waitFor(t, 5*time.Second, func() bool { scan(); return base.count() == 1 })
+	if specs := base.specs(); specs[0].Snapshot.WorkspaceVersion != a.Version {
+		t.Fatalf("initial run not pinned to A: %+v", specs[0].Snapshot)
+	}
+	env.postMessage(t, ctx, "switch-b", "新工作切到 B", b.Version)
+	gate.open()
+	waitFor(t, 5*time.Second, func() bool {
+		scan()
+		return base.count() == 3
+	})
+	var handoff, nextHuman string
+	for _, spec := range base.specs()[1:] {
+		if spec.Bot.ID == worker.ID {
+			handoff = spec.Snapshot.WorkspaceVersion
+		} else {
+			nextHuman = spec.Snapshot.WorkspaceVersion
+		}
+	}
+	if handoff != a.Version || nextHuman != b.Version {
+		t.Fatalf("handoff=%s want %s; new human=%s want %s", handoff, a.Version, nextHuman, b.Version)
+	}
+}

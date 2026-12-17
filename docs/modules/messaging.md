@@ -93,3 +93,5 @@ LastMessages(ctx, ownerID string, roomIDs []string) (map[string]RoomLastMessage,
 - 搜尋只回傳呼叫者看得到的房間。
 - `Responders` 每條規則都有測試，包括 bot 輸出沒有 @ 時回傳空清單。
 - 1 萬則訊息的房間，載入最新 50 則 ≤ 20ms。
+
+群組預覽的 bot 回覆沿用觸發該次執行的唯讀工作區版本。執行期間，人可用下一則訊息切到另一版本；先前工作的轉交仍在原版本，新工作才使用新版本。找不到原始觸發訊息時不改用群組的當前版本。
