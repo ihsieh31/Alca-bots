@@ -207,10 +207,14 @@ func (d *Decisions) DecideRequest(ctx context.Context, owner protocol.Principal,
 	}
 
 	if current.state != "pending" {
-		if current.decisionKey != key {
+		expectedState := "denied"
+		if decision.Approve {
+			expectedState = "approved"
+		}
+		if current.state != expectedState || current.decisionKey != key {
 			return protocol.AccessRequest{}, decisionError("conflict", "errors.decision_conflict")
 		}
-		hashes := []protocol.FileHash{}
+		var hashes []protocol.FileHash
 		if current.deliveryID != "" {
 			manifest, err := d.deliveryManifest(ctx, current.deliveryID)
 			if err != nil {
