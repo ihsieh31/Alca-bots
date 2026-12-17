@@ -11,19 +11,50 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ihsieh31/alca-bots/server/internal/domain/files"
 	"github.com/ihsieh31/alca-bots/server/pkg/protocol"
 )
 
 type GrantSpec struct {
-	Mode      string
-	Paths     []string
-	ExpiresAt time.Time
+	Mode      string    `json:"mode"`
+	Paths     []string  `json:"paths"`
+	ExpiresAt time.Time `json:"expires_at"`
 }
 
 type FileGrant struct {
-	ID, RequestID, OwnerID, GranteeID, Mode string
-	Paths                                   []string
-	ExpiresAt, RevokedAt                    time.Time
+	ID        string    `json:"id"`
+	RequestID string    `json:"request_id"`
+	OwnerID   string    `json:"owner_user_id"`
+	GranteeID string    `json:"grantee_user_id"`
+	Mode      string    `json:"mode"`
+	Paths     []string  `json:"paths"`
+	ExpiresAt time.Time `json:"expires_at,omitzero"`
+	RevokedAt time.Time `json:"revoked_at,omitzero"`
+}
+
+// ListGrants returns only grants where the caller is an active participant,
+// including expired/revoked entries so the client can display their status.
+func (r *Requests) ListGrants(ctx context.Context, caller protocol.Principal) ([]FileGrant, error) {
+	if !r.activeGrantDevice(ctx, caller) {
+		return nil, missingGrant()
+	}
+	rows, err := r.db.Read(ctx).QueryContext(ctx, grantColumns+` WHERE owner_user_id=? OR grantee_user_id=? ORDER BY created_unix DESC, id DESC`, caller.UserID, caller.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	grants := []FileGrant{}
+	for rows.Next() {
+		g, err := readGrant(rows)
+		if err != nil {
+			return nil, err
+		}
+		grants = append(grants, g)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return grants, nil
 }
 
 const grantColumns = `SELECT id, request_id, owner_user_id, grantee_user_id, mode,
@@ -31,7 +62,7 @@ const grantColumns = `SELECT id, request_id, owner_user_id, grantee_user_id, mod
 
 // GrantFiles is an internal port; the caller supplies Files' logical, owner-scoped opener.
 type GrantFiles interface {
-	Open(context.Context, protocol.Principal, string, string) (io.ReadCloser, error)
+	OpenGrantSource(context.Context, protocol.Principal, string, string) (io.ReadCloser, error)
 }
 
 func readGrant(row rowScanner) (FileGrant, error) {
@@ -236,7 +267,11 @@ func (r *Requests) OpenGrantedFile(ctx context.Context, requester protocol.Princ
 	if err != nil {
 		return nil, err
 	}
-	return f.Open(ctx, protocol.Principal{UserID: accepted.OwnerID}, accepted.OwnerID, logical)
+	reader, err := f.OpenGrantSource(ctx, protocol.Principal{UserID: accepted.OwnerID}, accepted.OwnerID, logical)
+	if errors.Is(err, files.ErrNotFound) || errors.Is(err, files.ErrInvalidPath) {
+		return nil, missingGrant()
+	}
+	return reader, err
 }
 
 func grantReceipt(ctx context.Context, tx *sql.Tx, g FileGrant, kind, actorID, targetID, logical string) error {

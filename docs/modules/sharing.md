@@ -110,7 +110,12 @@ type AdminRunner interface {           // orchestrator 實作，組裝層轉接
 
 `OpenGrantedFile` 先確認請求者與擁有者仍是有效成員、期限未到、檔案在清單內，並先提交授權收據才交給 files 開啟。授權和撤銷在 Sharing 同一寫入者序列化；撤銷之後的新讀取被拒絕，已授權的讀取和已下載的副本不能追回。收據記的是授權，不把檔案開啟失敗當成成功交付。
 
-這些是領域用例，還需在 M4 接上有效裝置的認證、收件匣的確認介面和端到端測試；沒有新增 M1 API 或開放訪客與管理員讀取。
+M4 組裝時可在啟動前用 `gateway.RegisterFileGrants` 接上既有裝置驗證與同源寫入檢查。M1 不註冊這些路由。已加入 SQLite、HTTP 和真檔案的整合測試；收件匣介面與真機驗收仍在 M4 完成。
+
+- `POST /api/v1/access-requests/{id}/grants`：本人送出 `{mode,paths,expires_at?}`；until 需要未來的 RFC 3339 時間。
+- `GET /api/v1/grants`：回 `{items:[...]}`，只列自己參與的授權；過期／已撤銷仍可顯示狀態。
+- `GET /api/v1/grants/{id}/file?path=…`：依原核准路徑下載附件，拒絕符號連結與任何未核准路徑。
+- `DELETE /api/v1/grants/{id}`：擁有者撤銷，重送原撤銷回 204。
 
 ### 管理員存取
 - `AdminQuery`：檢查呼叫者有 `admin.read` → 寫稽核 → 建立或沿用 admin_query 房間 → 經 `AdminRunner.RunAdmin` 以唯讀模式執行被查者的 bot。之後的每個問題與每次檔案瀏覽也寫稽核。

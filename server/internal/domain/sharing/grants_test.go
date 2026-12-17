@@ -17,7 +17,7 @@ type grantTestFiles struct {
 	owner, path string
 }
 
-func (f *grantTestFiles) Open(_ context.Context, p protocol.Principal, owner, path string) (io.ReadCloser, error) {
+func (f *grantTestFiles) OpenGrantSource(_ context.Context, p protocol.Principal, owner, path string) (io.ReadCloser, error) {
 	f.calls++
 	if p.UserID != owner {
 		panic("incorrect owner principal")
