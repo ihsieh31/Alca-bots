@@ -24,6 +24,7 @@ import (
 	"github.com/ihsieh31/alca-bots/server/internal/domain/identity"
 	"github.com/ihsieh31/alca-bots/server/internal/domain/messaging"
 	"github.com/ihsieh31/alca-bots/server/internal/domain/orchestrator"
+	"github.com/ihsieh31/alca-bots/server/internal/domain/policy"
 	"github.com/ihsieh31/alca-bots/server/internal/domain/sharing"
 	"github.com/ihsieh31/alca-bots/server/internal/edge/control"
 	"github.com/ihsieh31/alca-bots/server/internal/edge/gateway"
@@ -48,7 +49,8 @@ type Dependencies struct {
 
 // App 持有 coordinator 的所有元件與 listener。
 type App struct {
-	cfg Config
+	cfg           Config
+	approvalAudit *approvalAudit
 
 	db              *store.DB
 	events          *bus.Bus
@@ -97,6 +99,15 @@ func Assemble(ctx context.Context, cfg Config, deps Dependencies) (*App, error) 
 	sets := migrationSets()
 	if cfg.GroupPreview {
 		sets = append(sets, orchestrator.CollaborationMigrations())
+	}
+	if cfg.BudgetAdminPreview {
+		sets = append(sets, governance.BudgetMigrations())
+	}
+	if cfg.EnableFileGrants {
+		sets = append(sets, sharing.MigrationsGrants())
+	}
+	if cfg.EnableActionApprovals {
+		sets = append(sets, policy.Migrations())
 	}
 	if err := db.Migrate(ctx, sets); err != nil {
 		_ = db.Close()
@@ -196,6 +207,12 @@ func Assemble(ctx context.Context, cfg Config, deps Dependencies) (*App, error) 
 		_ = db.Close()
 		return nil, fmt.Errorf("alcad: 註冊 identity 路由: %w", err)
 	}
+	if cfg.BudgetAdminPreview {
+		if err := gateway.RegisterBudgetAdministration(handler, governance.NewBudgetLedger(db)); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("alcad: 註冊預算預覽路由: %w", err)
+		}
+	}
 	// 直接注入 *files.Library：CreateRoom 省略版本時以型別斷言呼叫 FreezeWorkspace。
 	if err := gateway.RegisterChat(handler, httpMessages, lifecycle, botService); err != nil {
 		_ = db.Close()
@@ -215,6 +232,20 @@ func Assemble(ctx context.Context, cfg Config, deps Dependencies) (*App, error) 
 	if err := gateway.RegisterSharing(handler, library, sharingRequests, sharingDecisions); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("alcad: 註冊 sharing 路由: %w", err)
+	}
+	if cfg.EnableFileGrants {
+		if err := gateway.RegisterFileGrants(handler, sharingRequests, library); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("alcad: 註冊檔案授權路由: %w", err)
+		}
+	}
+	if cfg.EnableActionApprovals {
+		approvals := policy.NewApprovals(db, lifecycle)
+		if err := gateway.RegisterApprovals(handler, approvals); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("alcad: approval routes: %w", err)
+		}
+		app.approvalAudit = &approvalAudit{source: approvals, audit: auditLog}
 	}
 	app.gateway = handler
 	app.control = control.New(directory, sessions, app, cfg.AdminGID)
@@ -323,6 +354,9 @@ func (a *App) Start(ctx context.Context) error {
 			slog.Error("alcad 排程結束", "module", "cmd", "code", "scheduler_failed", "error", err)
 		}
 	}()
+	if a.approvalAudit != nil {
+		go a.approvalAudit.run(serveCtx)
+	}
 	go func() {
 		if a.httpServer == nil || a.httpListener == nil {
 			return
@@ -371,6 +405,11 @@ func (a *App) Close(ctx context.Context) error {
 		}
 		if a.sharingRecovery != nil && a.sharingRecovery.Tick(shutdownCtx) != nil {
 			// 關閉前的收據補查失敗不覆蓋主要 close 結果。
+		}
+		if a.approvalAudit != nil {
+			if err := a.approvalAudit.sync(shutdownCtx); err != nil {
+				a.closeErr = errors.Join(a.closeErr, fmt.Errorf("sync approval receipts: %w", err))
+			}
 		}
 		if a.library != nil {
 			_ = a.library.Close()
@@ -423,6 +462,11 @@ func (a *App) recover(ctx context.Context) error {
 	}
 	if err := a.sharingRecovery.Recover(ctx); err != nil {
 		return fmt.Errorf("alcad: sharing 恢復: %w", err)
+	}
+	if a.approvalAudit != nil {
+		if err := a.approvalAudit.sync(ctx); err != nil {
+			return fmt.Errorf("alcad: approval audit recovery: %w", err)
+		}
 	}
 	if err := a.lifecycle.Recover(ctx); err != nil {
 		return fmt.Errorf("alcad: orchestrator 恢復: %w", err)

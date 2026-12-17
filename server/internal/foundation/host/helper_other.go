@@ -11,10 +11,6 @@ type unsupportedHelperOps struct{}
 
 var _ HelperOps = unsupportedHelperOps{}
 
-func newHelperOps(_ string, _ uint32) HelperOps {
-	return unsupportedHelperOps{}
-}
-
 func (unsupportedHelperOps) CreateUser(context.Context, string) (UnixUser, error) {
 	return UnixUser{}, notAvailableError()
 }

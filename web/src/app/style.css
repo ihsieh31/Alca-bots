@@ -2703,3 +2703,7 @@ button.list-item:active {
 .task-batches form { margin-block: .7rem; }
 .task-batches fieldset { min-width: 0; }
 .task-batches select, .task-batches input, .task-batches textarea { width: 100%; min-width: 0; color: inherit; background: var(--surface); font: inherit; }
+
+.grant-paths { padding-inline-start: 1.4rem; overflow-wrap: anywhere; }
+.grant-paths li { margin-block: .45rem; }
+.grant-paths li button { margin-inline-start: .5rem; }

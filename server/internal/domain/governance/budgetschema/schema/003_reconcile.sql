@@ -1,0 +1,1 @@
+ALTER TABLE governance_budget_reservations ADD COLUMN reconcile_receipt_id TEXT;

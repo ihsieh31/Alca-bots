@@ -58,6 +58,15 @@ export const routes: RouteDef[] = [
     chrome: 'detail',
     load: () => import('../features/admin/Page'),
   },
+  {
+    name: 'approval',
+    pattern: '/approvals/:id',
+    title: '動作審核',
+    tab: 'me',
+    parent: '/me',
+    chrome: 'detail',
+    load: () => import('../features/approvals/Page'),
+  },
   { name: 'pair', pattern: '/pair', title: '配對裝置', public: true, chrome: 'bare', load: () => import('../features/pair/Page') },
 ];
 

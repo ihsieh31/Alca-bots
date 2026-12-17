@@ -98,3 +98,7 @@ Web UI 透過 `window.alcaBridge` 使用原生能力；在瀏覽器（PWA）中�
 worker 在自己的 `.alca/worker-state/` 先同步寫入 attempt 意圖，再記錄 pid、核心啟動時間與世代；重啟先盤點並收回相同程序身分的舊程序組。pid 已重用且原程序組不存在才可確認舊程序停止；缺紀錄、紀錄損毀、啟動窗口未取得 pid 或無法確認程序組清空，一律回 `worker_unavailable`。完成與取消須保留已停止的收據，未知 attempt 不回 `stopped`。
 
 helper 的 ACL 操作從 `/` 開始逐段 `openat(O_NOFOLLOW)`，固定目標 fd；macOS chmod 只使用繼承的 fd（`/dev/fd/3`），不重開原路徑。目錄的擁有者與 mode 使用同一 fd 的 fchown/fchmod，避免檢查與操作間的路徑置換。
+
+### M6 備份邊界（尚未啟用 RPC）
+
+離線工具使用 control/recovery 的 Now、List、Verify、Restore。Now 回傳 {id, sha256}，List 只列 ID，不能取代另存的可信摘要。Verify 與 Restore 要求完整收據。資料目錄與備份庫由本機操作者設定，不接受遠端指定路徑。Restore 只還原到私有備份庫下的新目錄 restored-ID，不切換服務。M1 的 backup.* 仍回 not_available。未來接入前需先協調停止寫入、可信收據保存、權限重建與重啟，避免以 RPC 逾時當作作業完成。

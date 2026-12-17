@@ -36,3 +36,7 @@
 - 冷啟動到可操作 ≤ 1 秒；視窗開啟時記憶體 ≤ 120MB。
 - 視窗關閉時仍能在 5 秒內收到核准通知。
 - 重新建置後，Keychain 裡的裝置 token 與開機自動啟動仍有效（簽名身分改變時要重新配對或重新允許，需在 M6 實測）。
+
+## M6 主機端 WebContainer（選用）
+
+[Alca](../../apps/macos/Alca/README.md) 的第一個獨立目標載入建置時明確指定的單一 HTTPS 來源。現有 Web UI 的 API 與事件流沿用相同來源，尚未改為內附 web/dist，也未加入 bridge、Keychain 或背景連線。WebView 只允許相符的主框架導覽。外部網頁連結須由使用者點選並再確認才交給系統瀏覽器。此目標與 Alca Server.app 分開，不改動成員 PWA。

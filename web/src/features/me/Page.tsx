@@ -7,6 +7,7 @@ import { Button } from '../../ui/Button';
 import { confirm, Sheet } from '../../ui/Confirm';
 import { haptic, hapticsEnabled, setHapticsEnabled } from '../../ui/haptics';
 import { InlineError } from '../../ui/Status';
+import { ApprovalPreview } from '../approvals/Page';
 
 const roleLabels: Record<string, string> = { owner: '擁有者', admin: '管理員', member: '成員' };
 const credentialStatus: Record<string, { label: string; tone: string }> = {
@@ -238,6 +239,8 @@ const MePage: PageComponent = () => {
           </span>
         </Link>
       ) : null}
+
+      <ApprovalPreview />
 
       <section class="section" aria-labelledby="me-devices">
         <div class="section-head">

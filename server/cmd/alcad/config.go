@@ -5,67 +5,57 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-
-	"github.com/pelletier/go-toml/v2"
 )
 
 // Config 是 coordinator 與 worker 共用的服務設定。
 type Config struct {
-	Listen          string
-	PublicOrigin    string
-	DataDir         string
-	HelperSocket    string
-	ClaudeBin       string
-	ServiceUID      uint32
-	AdminGID        uint32
-	GlobalLimit     int
-	ShutdownSeconds int
-	GroupPreview    bool
+	Listen                string
+	PublicOrigin          string
+	DataDir               string
+	HelperSocket          string
+	ClaudeBin             string
+	ServiceUID            uint32
+	AdminGID              uint32
+	GlobalLimit           int
+	ShutdownSeconds       int
+	GroupPreview          bool
+	EnableActionApprovals bool
+	EnableFileGrants      bool
+	BudgetAdminPreview    bool
 }
 
 type configFile struct {
-	Listen            string `toml:"listen"`
-	PublicOrigin      string `toml:"public_origin"`
-	DataDir           string `toml:"data_dir"`
-	HelperSocket      string `toml:"helper_socket"`
-	ClaudeBin         string `toml:"claude_bin"`
-	ServiceUID        uint64 `toml:"service_uid"`
-	AdminGID          uint64 `toml:"admin_gid"`
-	MaxConcurrentRuns int    `toml:"max_concurrent_runs"`
-	ShutdownSeconds   int    `toml:"shutdown_seconds"`
-	GroupPreview      bool   `toml:"group_preview"`
-}
-
-func loadConfig(path string) (Config, error) {
-	trimmed := strings.TrimSpace(path)
-	if trimmed == "" {
-		return Config{}, errors.New("缺少設定檔路徑；請使用 -config <toml>")
-	}
-	content, err := os.ReadFile(trimmed)
-	if err != nil {
-		return Config{}, fmt.Errorf("讀取設定檔: %w", err)
-	}
-	var raw configFile
-	if err := toml.Unmarshal(content, &raw); err != nil {
-		return Config{}, fmt.Errorf("解析設定檔: %w", err)
-	}
-	return configFromFile(raw)
+	Listen                string `toml:"listen"`
+	PublicOrigin          string `toml:"public_origin"`
+	DataDir               string `toml:"data_dir"`
+	HelperSocket          string `toml:"helper_socket"`
+	ClaudeBin             string `toml:"claude_bin"`
+	ServiceUID            uint64 `toml:"service_uid"`
+	AdminGID              uint64 `toml:"admin_gid"`
+	MaxConcurrentRuns     int    `toml:"max_concurrent_runs"`
+	ShutdownSeconds       int    `toml:"shutdown_seconds"`
+	GroupPreview          bool   `toml:"group_preview"`
+	EnableActionApprovals bool   `toml:"enable_action_approvals"`
+	EnableFileGrants      bool   `toml:"enable_file_grants"`
+	BudgetAdminPreview    bool   `toml:"budget_admin_preview"`
 }
 
 func configFromFile(raw configFile) (Config, error) {
 	cfg := Config{
-		Listen:          strings.TrimSpace(raw.Listen),
-		PublicOrigin:    strings.TrimRight(strings.TrimSpace(raw.PublicOrigin), "/"),
-		DataDir:         strings.TrimSpace(raw.DataDir),
-		HelperSocket:    strings.TrimSpace(raw.HelperSocket),
-		ClaudeBin:       strings.TrimSpace(raw.ClaudeBin),
-		GlobalLimit:     raw.MaxConcurrentRuns,
-		ShutdownSeconds: raw.ShutdownSeconds,
-		GroupPreview:    raw.GroupPreview,
+		Listen:                strings.TrimSpace(raw.Listen),
+		PublicOrigin:          strings.TrimRight(strings.TrimSpace(raw.PublicOrigin), "/"),
+		DataDir:               strings.TrimSpace(raw.DataDir),
+		HelperSocket:          strings.TrimSpace(raw.HelperSocket),
+		ClaudeBin:             strings.TrimSpace(raw.ClaudeBin),
+		GlobalLimit:           raw.MaxConcurrentRuns,
+		ShutdownSeconds:       raw.ShutdownSeconds,
+		GroupPreview:          raw.GroupPreview,
+		BudgetAdminPreview:    raw.BudgetAdminPreview,
+		EnableFileGrants:      raw.EnableFileGrants,
+		EnableActionApprovals: raw.EnableActionApprovals,
 	}
 	if raw.ServiceUID > uint64(^uint32(0)) || raw.AdminGID > uint64(^uint32(0)) {
 		return Config{}, errors.New("service_uid 與 admin_gid 必須是 32 位元無號整數")

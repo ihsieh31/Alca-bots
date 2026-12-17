@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"sync"
 	"time"
 
@@ -50,6 +51,18 @@ func NewRequests(db *store.DB, users Users, runs SourceRuns, events *bus.Client)
 // Migrations 回傳 sharing 模組自己的 migration set。
 func Migrations() store.MigrationSet {
 	return store.MigrationSet{Module: "sharing", Layer: 4, FS: schemaFS}
+}
+
+//go:embed m4/schema/002_grants.sql
+var grantSchema embed.FS
+
+// MigrationsGrants is only included by compositions that enable file grants.
+func MigrationsGrants() store.MigrationSet {
+	schema, err := fs.Sub(grantSchema, "m4")
+	if err != nil {
+		panic(err)
+	}
+	return store.MigrationSet{Module: "sharing", Layer: 4, FS: schema}
 }
 
 func (r *Requests) lock(requestID string) *sync.Mutex {

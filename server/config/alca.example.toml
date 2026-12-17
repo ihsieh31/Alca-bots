@@ -10,3 +10,12 @@ shutdown_seconds = 30
 
 # M2 群組 API 預覽：用獨立測試 data_dir，預設保持 M1。
 group_preview = false
+
+# Explicit M4 opt-in. Default M1 does not install or expose reusable grants.
+enable_file_grants = false
+
+# M3 read-only monthly budget ledger preview.
+budget_admin_preview = false
+
+# Optional M5 preview: owner-only action approvals; does not execute actions.
+enable_action_approvals = false
