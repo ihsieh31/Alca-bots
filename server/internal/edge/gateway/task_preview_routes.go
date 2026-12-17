@@ -10,6 +10,7 @@ import (
 
 type TaskPreview interface {
 	CreateTaskPreview(context.Context, protocol.Principal, string, string, string, []orchestrator.TaskSpec) (orchestrator.TaskBatch, error)
+	ListTaskPreviews(context.Context, protocol.Principal, string) (orchestrator.TaskBatchHistory, error)
 	GetTaskPreview(context.Context, protocol.Principal, string, string) (orchestrator.TaskBatch, error)
 }
 
@@ -35,6 +36,17 @@ func RegisterTaskPreview(g *Gateway, tasks TaskPreview) error {
 			WriteError(w, err)
 			return
 		}
+		WriteJSON(w, http.StatusOK, out)
+	}); err != nil {
+		return err
+	}
+	if err := g.Register(http.MethodGet, "/api/v1/group-rooms/{id}/task-batches", "room.read", func(w http.ResponseWriter, r *http.Request, p protocol.Principal) {
+		out, err := tasks.ListTaskPreviews(r.Context(), p, r.PathValue("id"))
+		if err != nil {
+			WriteError(w, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
 		WriteJSON(w, http.StatusOK, out)
 	}); err != nil {
 		return err

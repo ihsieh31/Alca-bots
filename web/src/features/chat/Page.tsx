@@ -7,6 +7,7 @@ import { cancelRun, createRoom, describeActionError, discardMessage, pendingWork
 import { groupPreviewState, previewBots } from '../../sync/group-preview';
 import { loadOlderMessages, watchRoom } from '../../sync/client';
 import {
+  me,
   messages,
   pendingMessages,
   previewText,
@@ -653,7 +654,8 @@ function RoomDetail({ id }: { id: string }) {
   return (
     <div class="room">
       {isGroup && groupPreviewState.value === "enabled" ? <Suspense fallback={null}>
-        <TaskBatches key={id} roomId={id} runs={runList} bots={catalogue} />
+        <TaskBatches key={id} roomId={id} runs={runList} bots={catalogue}
+          isCreator={Boolean(room.owner_id && room.owner_id === me.value?.user.id)} />
       </Suspense> : null}
       <div class="room-scroll" ref={ref} role="log" aria-live="polite" aria-label="對話內容">
         {timeline.length === 0 ? (

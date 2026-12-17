@@ -5,6 +5,7 @@ import { describeActionError, newClientId } from '../../sync/actions';
 import { request } from '../../sync/client';
 import { Button } from '../../ui/Button';
 import { InlineError } from '../../ui/Status';
+import { RecentTaskBatches } from './RecentTaskBatches';
 
 interface Child {
   ID: string;
@@ -32,7 +33,8 @@ type Draft = { key: number; assignee_bot_id: string; instruction: string };
 const blank = (key: number): Draft => ({ key, assignee_bot_id: '', instruction: '' });
 const stateNames = { queued: '排隊中', running: '執行中', completed: '成功', failed: '失敗', cancelled: '已取消' };
 
-export default function TaskBatches({ roomId, runs, bots }: { roomId: string; runs: Run[]; bots: Bot[] }) {
+export default function TaskBatches({ roomId, runs, bots, isCreator }: { roomId: string; runs: Run[]; bots: Bot[]; isCreator: boolean }) {
+  const [panelOpen, setPanelOpen] = useState(false);
   const [source, setSource] = useState('');
   const [drafts, setDrafts] = useState([blank(0)]);
   const [lookup, setLookup] = useState('');
@@ -73,7 +75,7 @@ export default function TaskBatches({ roomId, runs, bots }: { roomId: string; ru
     setDrafts((items) => items.map((item) => item.key === key ? { ...item, ...change } : item));
   }
 
-  return <details class="run-card task-batches">
+  return <details class="run-card task-batches" onToggle={(event) => setPanelOpen(event.currentTarget.open)}>
     <summary>子任務批次</summary>
     <form onSubmit={(event) => {
       event.preventDefault();
@@ -120,6 +122,7 @@ export default function TaskBatches({ roomId, runs, bots }: { roomId: string; ru
       <label>查詢批次編號<input value={lookup} disabled={busy} onInput={(event) => setLookup(event.currentTarget.value)} /></label>
       <Button type="submit" size="sm" disabled={busy || !lookup.trim()}>查詢或更新批次</Button>
     </form>
+    {isCreator && panelOpen ? <RecentTaskBatches path={path} busy={busy} onOpen={(id) => act(() => inspect(id))} /> : null}
     <InlineError text={error} />
     {result ? <section aria-label="批次結果">
       <h2>批次結果</h2>

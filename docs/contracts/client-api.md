@@ -182,3 +182,4 @@ M1 不實作本節，M5 加入。啟用事件重播後可協商 WebSocket；瀏�
 
 - `POST /api/v1/group-rooms/{id}/runs/{run}/task-batches`（`task.delegate`）：提交 `{client_id,tasks:[{assignee_bot_id,instruction}]}`，保存有序的待派工收據。
 - `GET /api/v1/group-rooms/{id}/task-batches/{batch}`（`room.read`）：讀取本人群組的持久批次。各子任務有獨立房間及 run；全部終結後回傳成功、失敗與取消的彙整。
+- `GET /api/v1/group-rooms/{id}/task-batches`（`room.read`）：只有仍為群組成員的建立者可讀，回最近 50 筆依寫入順序由新到舊的 `{items,has_older}`。項目只含批次與上層 run ID、ready／consumed、各狀態數量，不包含指令或子任務資料。M1 不註冊。

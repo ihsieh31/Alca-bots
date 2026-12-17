@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ihsieh31/alca-bots/server/internal/domain/engine"
+	"github.com/ihsieh31/alca-bots/server/internal/domain/identity"
 	"github.com/ihsieh31/alca-bots/server/internal/domain/orchestrator"
 	"github.com/ihsieh31/alca-bots/server/pkg/protocol"
 )
@@ -143,9 +145,70 @@ func TestOptInGroupRoutesAndBoundedBotFollowup(t *testing.T) {
 		t.Fatalf("group child aggregate %+v, starts=%d", finished, base.count())
 	}
 
+	listPath := "/api/v1/group-rooms/" + env.room.ID + "/task-batches"
+	body["client_id"] = "manual-2"
+	var second orchestrator.TaskBatch
+	if err := json.Unmarshal(env.request(t, ctx, http.MethodPost, path, body), &second); err != nil || second.ID == "" {
+		t.Fatalf("second batch: %+v (%v)", second, err)
+	}
+	readSummaries := func(h http.Handler, cookie *http.Cookie) string {
+		t.Helper()
+		data := requestWithCookie(t, ctx, h, http.MethodGet, listPath, cookie, nil)
+		var out orchestrator.TaskBatchHistory
+		if err := json.Unmarshal(data, &out); err != nil || len(out.Items) != 2 || out.HasOlder || out.Items[0].ID != second.ID || out.Items[1].ID != batch.ID || out.Items[1].Succeeded != 1 {
+			t.Fatalf("batch history: %s (%v)", data, err)
+		}
+		for _, key := range []string{"test receipt", "child_run_id", "result_message_id", "assignee_bot_id", "instruction"} {
+			if strings.Contains(string(data), key) {
+				t.Fatalf("private receipt detail: %s", data)
+			}
+		}
+		return string(data)
+	}
+	before := readSummaries(handler, cookie)
+	owner := protocol.Principal{UserID: user.ID, Role: "owner", Capabilities: []string{"admin.manage"}}
+	outsider, err := app.directory.CreateUser(ctx, identity.ServicePrincipal("control"), protocol.UserSpec{Name: "outsider", DisplayName: "Outsider", ClientID: "group-history-outsider"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessions := identity.NewSessions(app.db, app.directory, app.events.For("identity"))
+	otherInvite, err := sessions.IssuePairCode(ctx, owner, outsider.ID, "invite")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := pairDevice(t, ctx, handler, otherInvite.Code)
+	if status, _ := requestStatusWithCookie(t, ctx, handler, http.MethodGet, listPath, other, nil); status != http.StatusNotFound {
+		t.Fatalf("nonparticipant status=%d", status)
+	}
+
 	if err := app.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
+	reopened, err := Assemble(ctx, cfg, testDeps(cfg, &recordingLogins{}, base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reopened.Close(ctx) })
+	if after := readSummaries(reopened.Handler(), cookie); after != before {
+		t.Fatal("receipt history changed across reopen")
+	}
+	// No human membership-removal route exists in this owner-only preview.
+	// Exercise the persistence boundary directly for a former participant.
+	if err := reopened.db.Write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `DELETE FROM messaging_room_members WHERE owner_user_id=? AND room_id=? AND member_kind='user' AND member_id=?`, user.ID, env.room.ID, user.ID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{listPath, read} {
+		if status, _ := requestStatusWithCookie(t, ctx, reopened.Handler(), http.MethodGet, target, cookie, nil); status != http.StatusNotFound {
+			t.Fatalf("former participant %s returned %d", target, status)
+		}
+	}
+	if err := reopened.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+
 	cfg.GroupPreview = false
 	downgraded, err := Assemble(ctx, cfg, testDeps(cfg, &recordingLogins{}, base))
 	if downgraded != nil {
@@ -172,6 +235,11 @@ func TestDefaultModeOmitsGroupRoutesAndMigration(t *testing.T) {
 	if code != http.StatusNotFound && code != http.StatusMethodNotAllowed {
 		t.Fatalf("M1 preview route status=%d", code)
 	}
+	code, _ = requestStatusWithCookie(t, ctx, app.Handler(), http.MethodGet, "/api/v1/group-rooms/example/task-batches", nil, nil)
+	if code != http.StatusNotFound && code != http.StatusMethodNotAllowed {
+		t.Fatalf("M1 batch history status=%d", code)
+	}
+
 }
 
 type groupTaskScript struct {

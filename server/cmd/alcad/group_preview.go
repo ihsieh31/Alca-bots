@@ -174,6 +174,9 @@ func (g *groupPreview) GetTaskPreview(ctx context.Context, p protocol.Principal,
 	if p.UserID == "" || !p.Can("room.read") {
 		return orchestrator.TaskBatch{}, &protocol.Error{Code: "forbidden"}
 	}
+	if err := g.groups.RequireGroupCreator(ctx, p.UserID, room); err != nil {
+		return orchestrator.TaskBatch{}, err
+	}
 	result, err := g.collaboration.TaskBatch(ctx, p.UserID, batch)
 	if err != nil {
 		return orchestrator.TaskBatch{}, err
@@ -186,6 +189,16 @@ func (g *groupPreview) GetTaskPreview(ctx context.Context, p protocol.Principal,
 		return orchestrator.TaskBatch{}, orchestrator.ErrNotFound
 	}
 	return result, nil
+}
+
+func (g *groupPreview) ListTaskPreviews(ctx context.Context, p protocol.Principal, room string) (orchestrator.TaskBatchHistory, error) {
+	if p.UserID == "" || !p.Can("room.read") {
+		return orchestrator.TaskBatchHistory{}, &protocol.Error{Code: "forbidden"}
+	}
+	if err := g.groups.RequireGroupCreator(ctx, p.UserID, room); err != nil {
+		return orchestrator.TaskBatchHistory{}, err
+	}
+	return g.collaboration.RecentTaskBatches(ctx, p.UserID, room)
 }
 
 func (g *groupPreview) taskTick(ctx context.Context, owner string) error {

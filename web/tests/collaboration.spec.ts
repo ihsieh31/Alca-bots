@@ -21,6 +21,7 @@ test('M1 default and unavailable sessions do not show the preview', async ({ pag
   await page.goto('/collaboration');
   await expect(page.getByText('目前未開啟協作預覽')).toBeVisible();
   await expect(page.getByRole('button', { name: '新增專職 bot' })).toHaveCount(0);
+  expect(world.requestsTo('GET', /task-batches$/)).toHaveLength(0);
   expect(world.requestsTo('POST', '/preview/bots')).toHaveLength(0);
 });
 
@@ -112,6 +113,16 @@ test('subtask batch retries safely, recovers by receipt, and opens the successfu
     Tasks: [{ ID: 't1', AssigneeBotID: worker.id, Instruction: '核對原始資料', State: 'queued', ChildRunID: '', ResultMessageID: '', ErrorCode: '' },
       { ID: 't2', AssigneeBotID: worker.id, Instruction: '核對缺漏欄位', State: 'queued', ChildRunID: '', ResultMessageID: '', ErrorCode: '' }] };
   const posted: unknown[] = [];
+  let hasHistory = false;
+  let historyRequests = 0;
+  await page.route('**/api/v1/group-rooms/group_tasks/task-batches', (route) => {
+    historyRequests++;
+    if (!hasHistory) return route.fulfill({ status: 404, json: errorBody('not_found') });
+    return route.fulfill({ json: { items: [
+      { id: 'batch_qa', parent_run_id: 'parent', ready: true, consumed: false, succeeded: 1, failed: 1, cancelled: 0, pending: 0, instruction: 'RAW HISTORY DATA' },
+      { id: 'batch_earlier', parent_run_id: 'parent', ready: false, consumed: false, succeeded: 0, failed: 0, cancelled: 1, pending: 2 },
+    ], has_older: true } });
+  });
   await page.route('**/api/v1/group-rooms/group_tasks/runs/parent/task-batches', async (route) => {
     posted.push(route.request().postDataJSON());
     if (posted.length === 1) return route.fulfill({ status: 500, json: errorBody('internal') });
@@ -125,6 +136,9 @@ test('subtask batch retries safely, recovers by receipt, and opens the successfu
 
   await page.goto('/rooms/group_tasks');
   await page.getByText('子任務批次', { exact: true }).click();
+  await expect.poll(() => historyRequests).toBe(1);
+  await expect(page.getByRole('region', { name: '最近的子任務批次' })).toHaveCount(0);
+  await expect(page.getByRole('alert')).toHaveCount(0);
   await page.getByLabel('來源執行').selectOption('parent');
   await page.getByLabel('指派給').selectOption(worker.id ?? '');
   await page.getByLabel('任務指示').fill('核對原始資料');
@@ -142,10 +156,21 @@ test('subtask batch retries safely, recovers by receipt, and opens the successfu
     { assignee_bot_id: worker.id, instruction: '核對缺漏欄位' },
   ] });
 
+  hasHistory = true;
   await page.reload();
   await page.getByText('子任務批次', { exact: true }).click();
-  await page.getByLabel('查詢批次編號').fill('batch_qa');
-  await page.getByRole('button', { name: '查詢或更新批次' }).click();
+  const history = page.getByRole('region', { name: '最近的子任務批次' });
+  const latest = history.getByRole('listitem').first();
+  await expect(latest).toContainText('batch_qa');
+  await expect(latest).toContainText('已結束 2 · 待處理 0');
+  await expect(history.getByRole('listitem').last()).toContainText('已結束 1 · 待處理 2');
+  await expect(history).not.toContainText('RAW HISTORY DATA');
+  await expect(history).toContainText('僅顯示最近 50 筆');
+  await page.getByLabel('任務指示').fill('保留還沒送出的指示');
+  await history.getByRole('button', { name: '更新最近批次' }).click();
+  await expect.poll(() => historyRequests).toBe(3);
+  await latest.getByRole('button', { name: '查看批次' }).click();
+  await expect(page.getByLabel('任務指示')).toHaveValue('保留還沒送出的指示');
   await expect(page.getByRole('region', { name: '批次結果' })).toContainText('成功 1 · 失敗 1');
   await expect(page.getByText('錯誤代碼：sandbox_unavailable')).toBeVisible();
   await expectNoHorizontalOverflow(page);
