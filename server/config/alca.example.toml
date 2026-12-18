@@ -7,3 +7,6 @@ helper_socket = "/var/run/alca/helper.sock"
 service_uid = 501
 max_concurrent_runs = 6
 shutdown_seconds = 30
+
+# Optional M5 preview: owner-only action approvals; does not execute actions.
+enable_action_approvals = false
