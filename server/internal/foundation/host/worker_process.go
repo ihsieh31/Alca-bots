@@ -177,6 +177,11 @@ func exitCodeFromState(state *os.ProcessState) int {
 }
 
 func (p *osProcess) Stop() error {
+	return p.stopWithGrace(workerTermGrace, workerKillGrace)
+}
+
+// Status-only probes use a shorter shutdown budget than engine turns.
+func (p *osProcess) stopWithGrace(termGrace, killGrace time.Duration) error {
 	p.stopMu.Lock()
 	defer p.stopMu.Unlock()
 	p.cancelOnce.Do(func() { close(p.cancelCh) })
@@ -188,7 +193,7 @@ func (p *osProcess) Stop() error {
 		return errWorkerStopUnconfirmed
 	}
 	_ = syscall.Kill(-p.pgid, syscall.SIGTERM)
-	termDeadline := time.Now().Add(workerTermGrace)
+	termDeadline := time.Now().Add(termGrace)
 	if waitClosed(p.reaped, termDeadline) && waitProcessGroupGone(p.pgid, termDeadline) {
 		return nil
 	}
@@ -197,7 +202,7 @@ func (p *osProcess) Stop() error {
 		return errWorkerStopUnconfirmed
 	}
 	_ = syscall.Kill(-p.pgid, syscall.SIGKILL)
-	killDeadline := time.Now().Add(workerKillGrace)
+	killDeadline := time.Now().Add(killGrace)
 	if waitClosed(p.reaped, killDeadline) && waitProcessGroupGone(p.pgid, killDeadline) {
 		return nil
 	}

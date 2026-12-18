@@ -126,7 +126,7 @@ func TestRPCEnvelopeRoundTrip(t *testing.T) {
 
 func TestRPCMethodEnums(t *testing.T) {
 	wantHelper := []string{"ping", "user.create", "user.disable", "user.delete", "acl.set", "worker.ensure", "worker.stop"}
-	wantWorker := []string{"worker.status", "worker.start", "worker.cancel", "worker.login"}
+	wantWorker := []string{"worker.status", "worker.auth_status", "worker.start", "worker.cancel", "worker.login"}
 
 	toStrings := func(methods []rpc.Method) []string {
 		out := make([]string, len(methods))

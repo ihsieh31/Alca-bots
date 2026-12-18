@@ -98,3 +98,9 @@ Web UI 透過 `window.alcaBridge` 使用原生能力；在瀏覽器（PWA）中�
 worker 在自己的 `.alca/worker-state/` 先同步寫入 attempt 意圖，再記錄 pid、核心啟動時間與世代；重啟先盤點並收回相同程序身分的舊程序組。pid 已重用且原程序組不存在才可確認舊程序停止；缺紀錄、紀錄損毀、啟動窗口未取得 pid 或無法確認程序組清空，一律回 `worker_unavailable`。完成與取消須保留已停止的收據，未知 attempt 不回 `stopped`。
 
 helper 的 ACL 操作從 `/` 開始逐段 `openat(O_NOFOLLOW)`，固定目標 fd；macOS chmod 只使用繼承的 fd（`/dev/fd/3`），不重開原路徑。目錄的擁有者與 mode 使用同一 fd 的 fchown/fchmod，避免檢查與操作間的路徑置換。
+
+### 選用：Claude Code 原生狀態（未切換登入流程）
+
+`worker.auth_status` 沿用 worker 雙向 UID 驗證，並要求內部 `user_id` 符合啟動時已可信綁定的 WorkerIdentity.UserID，params 僅允許該欄位。回應 result 僅有 `{"state":"logged_in"}`、`{"state":"logged_out"}` 或 `{"state":"unverified"}`。未啟用時回 not_available。只允許已授權的本人路徑使用由身分目錄解析的 WorkerIdentity。不得傳遞外部帳號識別、金鑰、授權碼、原始輸出或任意命令。未加 HTTP、UI 或自動執行入口。
+
+未預先綁定、只有其他 RPC 學到的 ID 或 ID 不符時，在子程序啟動前拒絕，呼叫端僅見 unverified。每條連線至多一個進行中的查詢。原有讀取迴圈繼續處理 frame，回應以請求 ID 配對。連線中斷、worker 關閉或五秒逾時會取消查詢。查詢使用獨立的程序組，沿用 worker 程序身分核對與 TERM、KILL 清理，分別等待 250 毫秒與一秒；無法確認終止時不回登入成功。範圍限於同一程序組，無法保證自行脫離程序組的子程序。未接入任何產品呼叫端。
