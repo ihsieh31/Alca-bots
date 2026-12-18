@@ -55,12 +55,21 @@ Prices: List / Set
 
 ### 預算
 - 只計算 API 模式的花費（經 llmproxy 的呼叫）。
-- llmproxy 在每次轉發前呼叫 `CheckBudget`：
+- `CheckBudget` 可供 UI 判斷水位；付費請求的准入由持久 ledger 在同一筆交易檢查本期已結算＋未結算保留額，並以（使用者、UTC 月份、請求 ID）保留上界，再由 llmproxy 轉發。預算金額以整數百萬分之一美元計，不用浮點數。
+- 回應時依原請求 ID 記實際費用並釋放保留額；重送相同結算不再次扣款。不收費且可確認的取消才以零結算；上游結果不明先保留額度並等待對帳。上游實際超過報價仍記實際值，再阻擋後續超額請求。
+- `BudgetLedger` 使用 SQLite 獨立 migration，M3 組裝時才啟用。正式轉發前接上授權、定價與上游結果對帳；每次重試沿用原月份與請求 ID。水位：
   - < 80%：ok；
   - 80%–100%：warn（第一次跨過時發 `budget.threshold`）；
   - ≥ 100%：blocked。
 - 訂閱模式記錄執行次數與執行時間；管理員可以用 `daily_subscription_run_hours` 設上限。
 - 費用 = tokens × `prices` 表的單價；價格表由管理員在 UI 維護。
+
+### 月份報表與對帳
+- M3 組裝透過既有的 Web session、同源檢查和權限 middleware 註冊 `GET /api/v1/admin/budgets/{user}/{month}`，回傳該成員當月的保留額和已結算額（整數微美元）。只有具 `admin.manage` 的登入擁有者可用；管理員與成員不能查詢或對帳。
+- 相同權限可用 `GET /api/v1/admin/budgets/{user}/{month}/reservations?after=<request_id>` 檢視未結算保留額。清單依請求 ID 遞增，每頁最多 50 筆，下一頁沿用 `next_after`；只回傳 ID、報價微美元與 `held` 狀態，不包含提示、憑證或帳單內容。這是可隨結算變動的清單，不是快照；保留中也可能仍有上游作業，不代表可以結算。
+- 核對供應商帳單、確認請求不再執行後，提交 `POST /api/v1/admin/budgets/{user}/{month}/reservations/{id}/reconcile`。明填 `actual_micros` 與證據種類 `provider_statement` 或 `confirmed_not_charged`（後者限零元）；待確認的請求保留原額度。管理入口不會重送或接觸供應商。
+- 結算和包含操作者、對象、原請求 ID、帳期與證據種類的 `budget.reconciled` 收據同一交易。相同操作者重試傳回原收據；與先行結算衝突則保留原結果。收據沿用 governance 的稽核來源。
+- 可在本機設定檔以 `budget_admin_preview = true` 單獨啟用持久報表及對帳端點；預設關閉，未開啟的資料庫不會建立預算表。關閉預覽會移除路由，不會刪除已存在的對帳資料。預覽不接代理、不送出任何付費請求。正式開通前，把結果待核對的工作清單、可核對的供應商識別和操作審查流程接上。
 
 ### 用量
 - `RecordUsage` 由 llmproxy（API）與 orchestrator（執行次數、時間、訂閱模式）呼叫，以「日 × 使用者 × bot × 來源 × 模型 × 用途」累加。
@@ -73,3 +82,6 @@ Prices: List / Set
 - 合併規則有測試（個人覆寫只影響指定欄位）。
 - 預算跨越 80% 與 100% 時各只通知一次。
 - 政策更新立即生效，不需重啟。
+
+#### 離線定價表
+`PriceMigrations` 隨 `budget_admin_preview = true` 建表；預設不建立，停用預覽不刪已儲存的價格。登入擁有者須具既有預算管理權限，才可透過領域操作更新或查詢明確的 provider／model 價格。每百萬 token 各設一個整數微美元費率；未列價格會回錯誤。輸入、輸出、快取 token 分開計數（快取不重算入一般輸入），合計後向上取整至一微美元。正式 quote 應固定一次請求使用的價目與供應商 token 定義；目前定價表與計算函式尚未接入代理、報價、對帳或 Web 寫入。

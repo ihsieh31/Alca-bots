@@ -15,27 +15,29 @@ import (
 
 // Config 是 coordinator 與 worker 共用的服務設定。
 type Config struct {
-	Listen          string
-	PublicOrigin    string
-	DataDir         string
-	HelperSocket    string
-	ClaudeBin       string
-	ServiceUID      uint32
-	AdminGID        uint32
-	GlobalLimit     int
-	ShutdownSeconds int
+	BudgetAdminPreview bool
+	Listen             string
+	PublicOrigin       string
+	DataDir            string
+	HelperSocket       string
+	ClaudeBin          string
+	ServiceUID         uint32
+	AdminGID           uint32
+	GlobalLimit        int
+	ShutdownSeconds    int
 }
 
 type configFile struct {
-	Listen            string `toml:"listen"`
-	PublicOrigin      string `toml:"public_origin"`
-	DataDir           string `toml:"data_dir"`
-	HelperSocket      string `toml:"helper_socket"`
-	ClaudeBin         string `toml:"claude_bin"`
-	ServiceUID        uint64 `toml:"service_uid"`
-	AdminGID          uint64 `toml:"admin_gid"`
-	MaxConcurrentRuns int    `toml:"max_concurrent_runs"`
-	ShutdownSeconds   int    `toml:"shutdown_seconds"`
+	BudgetAdminPreview bool   `toml:"budget_admin_preview"`
+	Listen             string `toml:"listen"`
+	PublicOrigin       string `toml:"public_origin"`
+	DataDir            string `toml:"data_dir"`
+	HelperSocket       string `toml:"helper_socket"`
+	ClaudeBin          string `toml:"claude_bin"`
+	ServiceUID         uint64 `toml:"service_uid"`
+	AdminGID           uint64 `toml:"admin_gid"`
+	MaxConcurrentRuns  int    `toml:"max_concurrent_runs"`
+	ShutdownSeconds    int    `toml:"shutdown_seconds"`
 }
 
 func loadConfig(path string) (Config, error) {
@@ -56,13 +58,14 @@ func loadConfig(path string) (Config, error) {
 
 func configFromFile(raw configFile) (Config, error) {
 	cfg := Config{
-		Listen:          strings.TrimSpace(raw.Listen),
-		PublicOrigin:    strings.TrimRight(strings.TrimSpace(raw.PublicOrigin), "/"),
-		DataDir:         strings.TrimSpace(raw.DataDir),
-		HelperSocket:    strings.TrimSpace(raw.HelperSocket),
-		ClaudeBin:       strings.TrimSpace(raw.ClaudeBin),
-		GlobalLimit:     raw.MaxConcurrentRuns,
-		ShutdownSeconds: raw.ShutdownSeconds,
+		BudgetAdminPreview: raw.BudgetAdminPreview,
+		Listen:             strings.TrimSpace(raw.Listen),
+		PublicOrigin:       strings.TrimRight(strings.TrimSpace(raw.PublicOrigin), "/"),
+		DataDir:            strings.TrimSpace(raw.DataDir),
+		HelperSocket:       strings.TrimSpace(raw.HelperSocket),
+		ClaudeBin:          strings.TrimSpace(raw.ClaudeBin),
+		GlobalLimit:        raw.MaxConcurrentRuns,
+		ShutdownSeconds:    raw.ShutdownSeconds,
 	}
 	if raw.ServiceUID > uint64(^uint32(0)) || raw.AdminGID > uint64(^uint32(0)) {
 		return Config{}, errors.New("service_uid 與 admin_gid 必須是 32 位元無號整數")

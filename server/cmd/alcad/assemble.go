@@ -94,7 +94,11 @@ func Assemble(ctx context.Context, cfg Config, deps Dependencies) (*App, error) 
 		return nil, fmt.Errorf("alcad: 開啟資料庫: %w", err)
 	}
 	app.db = db
-	if err := db.Migrate(ctx, migrationSets()); err != nil {
+	migrations := migrationSets()
+	if cfg.BudgetAdminPreview {
+		migrations = append(migrations, governance.BudgetMigrations(), governance.PriceMigrations())
+	}
+	if err := db.Migrate(ctx, migrations); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("alcad: 執行遷移: %w", err)
 	}
@@ -168,6 +172,16 @@ func Assemble(ctx context.Context, cfg Config, deps Dependencies) (*App, error) 
 	if err := gateway.RegisterIdentity(handler, directory, sessions, credentialService, governanceService); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("alcad: 註冊 identity 路由: %w", err)
+	}
+	if cfg.BudgetAdminPreview {
+		if err := gateway.RegisterDraftRates(handler, governance.NewPriceCatalog(db)); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("alcad: 註冊預估費率路由: %w", err)
+		}
+		if err := gateway.RegisterBudgetAdministration(handler, governance.NewBudgetLedger(db)); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("alcad: 註冊預算預覽路由: %w", err)
+		}
 	}
 	// 直接注入 *files.Library：CreateRoom 省略版本時以型別斷言呼叫 FreezeWorkspace。
 	if err := gateway.RegisterChat(handler, messagingService, lifecycle, botService); err != nil {
