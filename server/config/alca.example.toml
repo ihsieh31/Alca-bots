@@ -7,3 +7,6 @@ helper_socket = "/var/run/alca/helper.sock"
 service_uid = 501
 max_concurrent_runs = 6
 shutdown_seconds = 30
+
+# M2 群組 API 預覽：用獨立測試 data_dir，預設保持 M1。
+group_preview = false

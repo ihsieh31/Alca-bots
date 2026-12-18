@@ -2,6 +2,7 @@ import { computed, signal } from '@preact/signals';
 import type { AnchorHTMLAttributes, ComponentChildren, ComponentType, JSX } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { connection, isAdmin, pendingRequestCount, rooms, session, syncErrorText } from '../sync/store';
+import { checkGroupPreview, groupPreviewState } from '../sync/group-preview';
 import { refreshAll } from '../sync/client';
 import { Button } from '../ui/Button';
 import { haptic } from '../ui/haptics';
@@ -10,7 +11,7 @@ import { ConnectionBanner, EmptyState, Skeleton } from '../ui/Status';
 
 export type RouteParams = Record<string, string>;
 export type PageComponent = ComponentType<{ params: RouteParams }>;
-export type TabKey = 'chat' | 'inbox' | 'files' | 'me';
+export type TabKey = 'chat' | 'inbox' | 'files' | 'me' | 'collaboration';
 
 export interface RouteDef {
   name: string;
@@ -20,6 +21,7 @@ export interface RouteDef {
   parent?: string;
   admin?: boolean;
   public?: boolean;
+  preview?: boolean;
   chrome?: 'full' | 'detail' | 'bare';
   load: () => Promise<{ default: PageComponent }>;
 }
@@ -34,6 +36,14 @@ export const routes: RouteDef[] = [
     parent: '/',
     chrome: 'detail',
     load: () => import('../features/chat/Page'),
+  },
+  {
+    name: 'collaboration',
+    pattern: '/collaboration',
+    title: '協作',
+    tab: 'collaboration',
+    preview: true,
+    load: () => import('../features/collaboration/Page'),
   },
   { name: 'inbox', pattern: '/inbox', title: '收件匣', tab: 'inbox', load: () => import('../features/inbox/Page') },
   { name: 'files', pattern: '/files', title: '檔案', tab: 'files', load: () => import('../features/files/Page') },
@@ -292,9 +302,11 @@ function RouteView({ current }: { current: Location }) {
   const [, setTick] = useState(0);
   const [failed, setFailed] = useState(false);
   const Page = route ? loadedPages.get(route.name) : undefined;
+  const preview = route?.preview ? groupPreviewState.value : 'enabled';
 
   useEffect(() => {
     if (!route || loadedPages.has(route.name)) return;
+    if (route.preview && groupPreviewState.peek() !== 'enabled') return;
     let alive = true;
     setFailed(false);
     route
@@ -309,7 +321,7 @@ function RouteView({ current }: { current: Location }) {
     return () => {
       alive = false;
     };
-  }, [route]);
+  }, [route, preview]);
 
   if (!route) {
     return (
@@ -322,6 +334,19 @@ function RouteView({ current }: { current: Location }) {
             <span class="btn-label">回到對話</span>
           </Link>
         }
+      />
+    );
+  }
+  if (route.preview && preview !== 'enabled') {
+    if (preview === 'idle' || preview === 'checking') {
+      return <div class="page-loading" aria-busy="true"><Skeleton lines={3} /></div>;
+    }
+    return (
+      <EmptyState
+        title={preview === 'unavailable' ? '目前未開啟協作預覽' : '暫時無法讀取協作預覽'}
+        detail={preview === 'unavailable' ? '仍可使用原本的對話與派工。' : '請確認網路再試一次。'}
+        action={preview === 'error' ? <Button onPress={checkGroupPreview}>重試</Button> :
+          <Link class="btn btn-primary btn-md" href="/">回到對話</Link>}
       />
     );
   }
@@ -345,12 +370,14 @@ function RouteView({ current }: { current: Location }) {
 interface TabDef {
   key: TabKey;
   href: string;
+  preview?: boolean;
   label: string;
   icon: () => JSX.Element;
 }
 
 const tabs: TabDef[] = [
   { key: 'chat', href: '/', label: '對話', icon: IconChat },
+  { key: 'collaboration', href: '/collaboration', label: '協作', icon: IconCollaboration, preview: true },
   { key: 'inbox', href: '/inbox', label: '收件匣', icon: IconInbox },
   { key: 'files', href: '/files', label: '檔案', icon: IconFolder },
   { key: 'me', href: '/me', label: '我', icon: IconPerson },
@@ -378,11 +405,17 @@ function selectTab(tab: TabDef, activeTab: TabKey | undefined) {
   };
 }
 
+function visibleTabs(): TabDef[] {
+  const enabled = groupPreviewState.value === 'enabled';
+  return tabs.filter((tab) => !tab.preview || enabled);
+}
+
 function TabBar({ activeTab }: { activeTab?: TabKey }) {
   const count = pendingRequestCount.value;
+  const visible = visibleTabs();
   return (
-    <nav class="tabbar" aria-label="頁籤導覽">
-      {tabs.map((tab) => {
+    <nav class={`tabbar ${visible.length > 4 ? 'has-preview' : ''}`} aria-label="頁籤導覽">
+      {visible.map((tab) => {
         const active = tab.key === activeTab;
         const Icon = tab.icon;
         return (
@@ -413,7 +446,7 @@ function Sidebar({ current }: { current: Location }) {
     <aside class="sidebar" aria-label="側欄">
       <div class="sidebar-brand">Alca</div>
       <nav class="sidebar-nav" aria-label="側欄導覽">
-        {tabs.map((tab) => {
+        {visibleTabs().map((tab) => {
           const Icon = tab.icon;
           const active = tab.key === activeTab && current.route?.name !== 'admin';
           return (
@@ -612,6 +645,16 @@ export function IconChat() {
   return (
     <Svg>
       <path d="M5 18.5V6.8A2.8 2.8 0 0 1 7.8 4h8.4A2.8 2.8 0 0 1 19 6.8v6.4a2.8 2.8 0 0 1-2.8 2.8H9.2L5 18.5Z" />
+    </Svg>
+  );
+}
+
+function IconCollaboration() {
+  return (
+    <Svg>
+      <circle cx="8" cy="9" r="3" />
+      <path d="M2.5 19v-1.8c0-2.2 2.1-4.2 5.5-4.2s5.5 2 5.5 4.2V19H2.5Z" />
+      <path d="M15.5 6.2a2.8 2.8 0 1 1 0 5.6M16 14c3 .3 5.5 2.3 5.5 5H17" />
     </Svg>
   );
 }

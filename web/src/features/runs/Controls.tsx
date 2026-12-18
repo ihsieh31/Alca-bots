@@ -31,7 +31,7 @@ function confirmFreshAttempt(): Promise<boolean> {
   });
 }
 
-export function RunCard({ run }: { run: Run }) {
+export function RunCard({ run, botName }: { run: Run; botName?: string }) {
   const [errorText, setErrorText] = useState<string | null>(null);
   const stopping = runIsStopping(run);
   const terminal = runIsTerminal(run);
@@ -67,6 +67,7 @@ export function RunCard({ run }: { run: Run }) {
   const errorId = run.id ? `run-error-${run.id}` : undefined;
   return (
     <section class={`run-card ${terminal ? 'is-terminal' : 'is-live'}`} aria-label="執行狀態" data-run-state={run.state}>
+      {botName ? <p class="group-author">{botName}</p> : null}
       <div class="run-card-head">
         {stopping ? (
           <span class="badge badge-warning" role="status">

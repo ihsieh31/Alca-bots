@@ -1,10 +1,13 @@
 import type { JSX } from 'preact';
+import { lazy, Suspense } from 'preact/compat';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { Message, Room, Run } from '../../protocol/types';
 import { IconChat, navigate, registerTopbar, useLargeTitle, type Location, type PageComponent } from '../../app/router';
 import { cancelRun, createRoom, describeActionError, discardMessage, pendingWorkspaceVersion, retryMessage, sendMessage } from '../../sync/actions';
+import { groupPreviewState, previewBots } from '../../sync/group-preview';
 import { loadOlderMessages, watchRoom } from '../../sync/client';
 import {
+  me,
   messages,
   pendingMessages,
   previewText,
@@ -389,7 +392,7 @@ function RoomHeaderStatus({ current }: { current: Location }) {
         <h1 class="topbar-title is-stacked">{room?.title || '對話'}</h1>
         <p class={`topbar-sub tone-${status?.tone ?? 'neutral'}`} role="status" aria-label={status ? `執行狀態：${status.label}` : '主 bot'}>
           {status?.live ? <span class="topbar-live" aria-hidden="true" /> : null}
-          <span>{room?.bot_name || '主 bot'}</span>
+          <span>{room?.kind === 'group' ? `群組 · ${room.bot_name || '負責 bot'}` : (room?.bot_name || '主 bot')}</span>
           {status ? (
             <>
               <span aria-hidden="true"> · </span>
@@ -420,10 +423,11 @@ function formatTime(value: string): string {
   return date.toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' });
 }
 
-function MessageBubble({ message }: { message: Message }) {
+function MessageBubble({ message, author }: { message: Message; author?: string }) {
   const mine = message.author_kind === 'user';
   return (
     <article class={`msg ${mine ? 'msg-user' : 'msg-bot'} list-enter`} data-seq={message.seq} aria-label={mine ? '我的訊息' : 'bot 回覆'}>
+      {author && !mine ? <div class="group-author">{author}</div> : null}
       <div class="msg-body">{message.text}</div>
       <time class="msg-time" dateTime={message.created_at}>
         {formatTime(message.created_at)}
@@ -477,21 +481,21 @@ function shouldShowRun(run: Run): boolean {
 
 type TimelineItem = { key: string; node: JSX.Element };
 
-function buildTimeline(list: Message[], runList: Run[], pending: PendingMessage[]): TimelineItem[] {
+function buildTimeline(list: Message[], runList: Run[], pending: PendingMessage[], names?: Map<string, string>): TimelineItem[] {
   const visibleRuns = runList.filter(shouldShowRun);
   const placed = new Set<string>();
   const items: TimelineItem[] = [];
   for (const message of list) {
-    items.push({ key: `m:${message.id ?? message.seq}`, node: <MessageBubble message={message} /> });
+    items.push({ key: `m:${message.id ?? message.seq}`, node: <MessageBubble message={message} author={names && message.author_id ? (names.get(message.author_id) ?? '群組 bot') : undefined} /> });
     for (const run of visibleRuns) {
       if (run.id && run.trigger_message_id && run.trigger_message_id === message.id) {
         placed.add(run.id);
-        items.push({ key: `r:${run.id}`, node: <RunCard run={run} /> });
+        items.push({ key: `r:${run.id}`, node: <RunCard run={run} botName={names && run.bot_id ? (names.get(run.bot_id) ?? '群組 bot') : undefined} /> });
       }
     }
   }
   for (const run of visibleRuns) {
-    if (run.id && !placed.has(run.id)) items.push({ key: `r:${run.id}`, node: <RunCard run={run} /> });
+    if (run.id && !placed.has(run.id)) items.push({ key: `r:${run.id}`, node: <RunCard run={run} botName={names && run.bot_id ? (names.get(run.bot_id) ?? '群組 bot') : undefined} /> });
   }
   for (const item of pending) items.push({ key: `p:${item.clientId}`, node: <PendingBubble pending={item} /> });
   return items;
@@ -573,13 +577,19 @@ function Composer({ room }: { room: Room }) {
   );
 }
 
+const TaskBatches = lazy(() => import("../collaboration/TaskBatches"));
+
 function RoomDetail({ id }: { id: string }) {
   useEffect(() => watchRoom(id), [id]);
   const room = rooms.value.find((item) => item.id === id);
   const list = messages.value[id] ?? [];
   const runList = runs.value[id] ?? [];
   const pending = pendingMessages.value[id] ?? [];
-  const timeline = useMemo(() => buildTimeline(list, runList, pending), [list, runList, pending]);
+  const catalogue = previewBots.value;
+  const isGroup = room?.kind === 'group';
+  const timeline = useMemo(() => buildTimeline(list, runList, pending,
+    isGroup ? new Map(catalogue.filter((bot) => bot.id).map((bot) => [bot.id ?? '', bot.name])) : undefined,
+  ), [list, runList, pending, isGroup, catalogue]);
   const lastRunSignature = runList.map((run) => `${run.id}:${run.state}`).join('|');
   const { ref, atBottom, scrollToBottom } = useStickToBottom<HTMLDivElement>(`${timeline.length}:${lastRunSignature}`);
   const lastSeq = room?.last_seq ?? 0;
@@ -643,6 +653,10 @@ function RoomDetail({ id }: { id: string }) {
 
   return (
     <div class="room">
+      {isGroup && groupPreviewState.value === "enabled" ? <Suspense fallback={null}>
+        <TaskBatches key={id} roomId={id} runs={runList} bots={catalogue}
+          isCreator={Boolean(room.owner_id && room.owner_id === me.value?.user.id)} />
+      </Suspense> : null}
       <div class="room-scroll" ref={ref} role="log" aria-live="polite" aria-label="對話內容">
         {timeline.length === 0 ? (
           <div class="room-empty">
@@ -682,6 +696,7 @@ function RoomDetail({ id }: { id: string }) {
           <path d="M12 5v14M5.5 12.5 12 19l6.5-6.5" />
         </svg>
       </button>
+      {isGroup ? <p class="group-chat-guide">輸入 @名稱 指定群組 bot；未指定時由負責 bot 處理。</p> : null}
       <Composer room={room} />
     </div>
   );

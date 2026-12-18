@@ -63,8 +63,14 @@ type Runner interface {
 
 // SchedulerOptions 設定排程器的全域上限與補掃間隔；零值使用預設值。
 type SchedulerOptions struct {
+	TaskTick     func(context.Context, string) error
 	GlobalLimit  int
 	ScanInterval time.Duration
+
+	// GroupTrigger is installed only by M2 composition. handled prevents the
+	// ordinary trigger from admitting an already-guarded bot reply. wait
+	// leaves this room cursor untouched until the source run is finalized.
+	GroupTrigger func(context.Context, string, protocol.Message) (handled, wait bool, err error)
 }
 
 type pairKey struct {
@@ -84,6 +90,8 @@ type Scheduler struct {
 
 	globalLimit  int
 	scanInterval time.Duration
+	taskTick     func(context.Context, string) error
+	groupTrigger func(context.Context, string, protocol.Message) (bool, bool, error)
 
 	scanMu sync.Mutex
 	mu     sync.Mutex
@@ -118,6 +126,8 @@ func NewScheduler(repo *Repository, m Messages, users Users, policy Policies, ru
 		events:       events,
 		globalLimit:  opts.GlobalLimit,
 		scanInterval: opts.ScanInterval,
+		groupTrigger: opts.GroupTrigger,
+		taskTick:     opts.TaskTick,
 		wake:         make(chan struct{}, 1),
 		running:      make(map[string]bool),
 		pairs:        make(map[pairKey]int),
@@ -155,6 +165,11 @@ func (s *Scheduler) Scan(ctx context.Context) error {
 		return fmt.Errorf("orchestrator: 列出有效使用者: %w", err)
 	}
 	for _, user := range users {
+		if s.taskTick != nil {
+			if err := s.taskTick(ctx, user.ID); err != nil {
+				return err
+			}
+		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -189,9 +204,23 @@ func (s *Scheduler) scanRoom(ctx context.Context, ownerID, roomID string) error 
 			return nil
 		}
 		for _, message := range messages {
-			responders, err := s.messages.Responders(ctx, ownerID, roomID, message.ID)
-			if err != nil {
-				return fmt.Errorf("orchestrator: 決定訊息回應者: %w", err)
+			var responders []string
+			handled := false
+			if s.groupTrigger != nil && message.AuthorKind == "bot" {
+				var wait bool
+				handled, wait, err = s.groupTrigger(ctx, ownerID, message)
+				if err != nil {
+					return fmt.Errorf("orchestrator: bot 轉交判斷: %w", err)
+				}
+				if wait {
+					return nil
+				}
+			}
+			if !handled {
+				responders, err = s.messages.Responders(ctx, ownerID, roomID, message.ID)
+				if err != nil {
+					return fmt.Errorf("orchestrator: 決定訊息回應者: %w", err)
+				}
 			}
 			if _, err := s.repo.RecordTrigger(ctx, Trigger{
 				OwnerUserID: ownerID,
